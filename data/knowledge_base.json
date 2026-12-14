@@ -1,0 +1,1235 @@
+{
+  "lessons": [
+    {
+      "id": "lesson-mxl3vyd2-5gdu",
+      "slug": "cron-задачи-в-linux",
+      "createdAt": "2026-12-13T00:29:06.614Z",
+      "title": "Умный будильник: задачи cron в Linux",
+      "topic": "cron задачи в Linux",
+      "mode": "kid",
+      "summary": "Научись настраивать автоматические задания в Linux, чтобы компьютер сам выполнял скучную работу по расписанию, прямо как верный робот-помощник.",
+      "theorySections": [
+        {
+          "heading": "Что такое cron?",
+          "body": "Представь, что у тебя есть робот-помощник. Каждую минуту он смотрит на часы и проверяет свой блокнот: не пора ли полить цветы или убрать в комнате? В Linux такого робота называют cron (от греческого слова «хронос» — время). Он работает в фоне и запускает нужные тебе команды строго по расписанию."
+        },
+        {
+          "heading": "Магия пяти звёздочек",
+          "body": "Чтобы дать роботу задание, нужно написать время в виде пяти значков, разделённых пробелами: * * * * *. Они идут по порядку: Минута (0-59), Час (0-23), День месяца (1-31), Месяц (1-12) и День недели (0-6, где 0 — воскресенье). Звёздочка означает «каждый». Например, пять звёздочек подряд запустят команду каждую минуту!"
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-mxl3vyd2-6f7s",
+          "title": "Напоминание о разминке каждый час",
+          "filename": "crontab",
+          "language": "bash",
+          "code": "0 * * * * echo 'Пора сделать разминку!' >> ~/Desktop/reminder.txt",
+          "explanation": "Ноль на первом месте означает ровно 00 минут, а остальные звёздочки — любой час, день и месяц. Компьютер будет каждый час дописывать фразу в файл reminder.txt на твоём Рабочем столе."
+        },
+        {
+          "id": "ex-mxl3vyd2-peiw",
+          "title": "Уборка временной папки по воскресеньям",
+          "filename": "crontab",
+          "language": "bash",
+          "code": "30 10 * * 0 rm -rf ~/Downloads/temp/*",
+          "explanation": "Здесь мы указали 30 минут, 10 часов и 0 (воскресенье). Каждое воскресенье в 10:30 утра робот сам очистит папку temp внутри Загрузок."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "crontab -e",
+          "desc": "Открыть блокнот с расписанием задач для редактирования"
+        },
+        {
+          "cmd": "crontab -l",
+          "desc": "Посмотреть список всех твоих запланированных задач"
+        },
+        {
+          "cmd": "crontab -r",
+          "desc": "Удалить все задачи из расписания (используй осторожно!)"
+        },
+        {
+          "cmd": "systemctl status cron",
+          "desc": "Проверить, работает ли сейчас сам робот cron"
+        }
+      ],
+      "subject": "linux",
+      "shortTitle": "Умный будильник задачи",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-mxl3tbl1-3x6z",
+      "slug": "systemd-timers",
+      "createdAt": "2026-12-13T00:27:03.782Z",
+      "title": "systemd timers: архитектура планирования, точность и production-паттерны",
+      "topic": "systemd timers",
+      "mode": "pro",
+      "summary": "Разберём внутреннее устройство таймеров systemd: мультиплексирование через timerfd, разницу между monotonic и realtime часами, защиту распределённых систем от thundering herd и изоляцию задач через cgroups v2.",
+      "theorySections": [
+        {
+          "heading": "Архитектура: timerfd, PID 1 и отличия от cron",
+          "body": "В отличие от cron, который работает как отдельный демон, пробуждается раз в минуту для обхода таблиц и запускает дочерние процессы через fork без изоляции, планировщик таймеров встроен непосредственно в PID 1 (или user-инстанс systemd --user). Под капотом systemd создаёт файловые дескрипторы через системный вызов timerfd_create(2) с флагами CLOCK_REALTIME или CLOCK_MONOTONIC и встраивает их в свой главный цикл событий epoll. При использовании календарных таймеров дополнительно задействуется флаг TFD_TIMER_CANCEL_ON_SET, позволяющий ядру немедленно уведомить systemd о скачке системного времени (NTP или ручной перевод часов) для перерасчёта расписания. Каждый .timer юнит при срабатывании активирует целевой .service юнит (по умолчанию с тем же именем, либо указанный в Unit=). Это даёт критичные для production преимущества: задача выполняется в собственном cgroup-слайсе с жёсткими лимитами CPU/RAM/IO, логи stdout/stderr прозрачно уходят в journald с метаданными _SYSTEMD_UNIT, поддерживается граф зависимостей (After=, Requires=, Condition*), а защита от наложения запусков работает из коробки — пока запущенный .service находится в состоянии activating или active, повторный триггер таймера пропускается без внешних блокировок вроде flock."
+        },
+        {
+          "heading": "Realtime (OnCalendar) против Monotonic-таймеров",
+          "body": "Директива OnCalendar= привязана к настенным часам (CLOCK_REALTIME) и поддерживает богатый синтаксис systemd.time(7): диапазоны, шаги и явное указание часовых поясов (например, Mon..Fri *-*-* 03:00:00 UTC). Главный edge case здесь — перевод часов (DST) и дрейф времени: при использовании локальной таймзоны в ночь перехода на зимнее/летнее время задача может либо пропуститься, либо сработать иначе, поэтому серверные OnCalendar-задачи следует фиксировать в UTC. Монотонные таймеры (OnBootSec=, OnStartupSec=, OnUnitActiveSec=, OnUnitInactiveSec=) используют CLOCK_MONOTONIC и не подвержены скачкам настенных часов. Важное архитектурное различие для фоновых воркеров: OnUnitActiveSec=5m отсчитывается от момента запуска сервиса (фиксированная частота старта; если задача выполнялась 6 минут, следующий старт произойдёт сразу после завершения без паузы), тогда как OnUnitInactiveSec=5m отсчитывается от момента перехода сервиса в состояние inactive (гарантированный cooldown между завершениями, защищающий внешние API и БД от непрерывной нагрузки). При использовании OnUnitInactiveSec= категорически нельзя ставить RemainAfterExit=yes в сервисе, иначе он навсегда останется active и таймер больше никогда не сработает."
+        },
+        {
+          "heading": "Коалесцирование, энергосбережение и защита от Thundering Herd",
+          "body": "По умолчанию в systemd задано AccuracySec=1min: ядро и PID 1 намеренно группируют (coalesce) истечение нескольких таймеров в минутное окно, чтобы сократить число аппаратных прерываний и не будить процессор из глубоких энергосберегающих состояний (C-states). Если задача чувствительна к задержке старта, точность нужно явно занизить до AccuracySec=1s или AccuracySec=1us (и добавить WakeSystem=true, если таймер должен выводить хост из suspend). В распределённых системах обратная проблема — thundering herd: если 500 узлов кластера запускают бэкап или опрос API по OnCalendar=hourly, они ударят в шлюз или БД синхронно. Для сглаживания пиков применяется RandomizedDelaySec= (добавляет случайную задержку в диапазоне [0, N] сверх окна AccuracySec). Начиная с systemd v247 появилась директива FixedRandomDelay=true: сдвиг вычисляется детерминированно как хэш от /etc/machine-id и имени юнита. Это гарантирует, что каждый узел получает стабильную индивидуальную фазу срабатывания, сохраняя строго равномерный интервал между собственными прогонами. Для некритичных к пропуску простоя задач добавляют Persistent=true — systemd хранит метку последнего запуска в /var/lib/systemd/timers/stamp-<unit>.timer и при старте системы немедленно догонит пропущенный запуск."
+        },
+        {
+          "heading": "Таймауты, sandboxing и диагностика сбоев",
+          "body": "Самая частая производственная ловушка при связке .timer + Type=oneshot .service — значение TimeoutStartSec=infinity по умолчанию для юнитов типа oneshot. Если скрипт повиснет на сетевом сокете или блокировке в БД, сервис навсегда останется в состоянии activating, молча заблокировав все последующие срабатывания таймера; в production TimeoutStartSec= должен быть задан явно. Также важно помнить, что директива OnFailure= для алертинга вешается именно в секцию [Unit] самого .service, а не .timer: даже если скрипт упал с ненулевым exit code, сам .timer остаётся в состоянии active (waiting) и ошибкой не помечается. При запуске тяжёлых задач (бэкапы, переиндексация) рекомендуется сочетать cgroup-ограничения (CPUQuota=, MemoryHigh=, MemoryMax=) с планировщиком I/O (IOSchedulingClass=idle) и hard-изоляцией (DynamicUser=yes, ProtectSystem=strict, SystemCallFilter=@system-service)."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-mxl3tbl1-3mwl",
+          "title": "Кластерный таймер с детерминированным джиттером и догоняющим запуском",
+          "filename": "cert-renew-cluster.timer",
+          "language": "ini",
+          "code": "[Unit]\nDescription=Cluster-safe TLS certificate renewal timer\nDocumentation=man:systemd.timer(5)\nAfter=network-online.target\nWants=network-online.target\n\n[Timer]\nOnCalendar=*-*-* 02:00:00 UTC\nAccuracySec=1s\nRandomizedDelaySec=30min\nFixedRandomDelay=true\nPersistent=true\nUnit=cert-renew.service\n\n[Install]\nWantedBy=timers.target",
+          "explanation": "Таймер срабатывает ежедневно в 02:00 UTC. FixedRandomDelay=true + RandomizedDelaySec=30min размазывают нагрузку кластера по 30-минутному окну, но каждый конкретный сервер запускает обновление в одно и то же вычисленное время суток. Persistent=true сохраняет timestamp в /var/lib/systemd/timers/, а After=network-online.target на самом таймере гарантирует, что после ребута пропущенный запуск не сорвётся до поднятия сети."
+        },
+        {
+          "id": "ex-mxl3tbl1-2h4s",
+          "title": "Изолированный oneshot-сервис с лимитами cgroups и алертом",
+          "filename": "pg-vacuum-worker.service",
+          "language": "ini",
+          "code": "[Unit]\nDescription=Low-priority PostgreSQL maintenance worker\nOnFailure=notify-ops@%n.service\n\n[Service]\nType=oneshot\nUser=postgres\nExecStart=/usr/local/bin/pg_maint.sh\nTimeoutStartSec=45min\nNice=19\nIOSchedulingClass=idle\nCPUQuota=25%\nMemoryHigh=512M\nMemoryMax=1G\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths=/var/log/pg_maint\nCapabilityBoundingSet=\nSystemCallFilter=@system-service\nSystemCallArchitectures=native",
+          "explanation": "Парный сервис для монотонного таймера (например, OnUnitInactiveSec=4h). TimeoutStartSec=45min предотвращает вечную блокировку расписания при зависании запроса. OnFailure= передаёт имя упавшего юнита (%n) в шаблонный сервис уведомлений. Набор директив изоляции монтирует корневую ФС только для чтения (за исключением /var/log/pg_maint), сбрасывает все Linux capabilities и фильтрует системные вызовы через seccomp-bpf."
+        },
+        {
+          "id": "ex-mxl3tbl1-x0yr",
+          "title": "Динамическая регистрация transient-таймера через systemd-run",
+          "filename": "schedule-transient-audit.sh",
+          "language": "bash",
+          "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nUNIT_NAME=\"audit-snapshot-$(date +%s)\"\nCALENDAR_SPEC=\"${1:-*-*-* 04:00:00 UTC}\"\n\nif ! systemd-analyze calendar \"$CALENDAR_SPEC\" >/dev/null 2>&1; then\n  echo \"Invalid OnCalendar expression: $CALENDAR_SPEC\" >&2\n  exit 1\nfi\n\nsystemd-run \\\n  --unit=\"$UNIT_NAME\" \\\n  --description=\"Transient security audit snapshot\" \\\n  --on-calendar=\"$CALENDAR_SPEC\" \\\n  --timer-property=AccuracySec=1s \\\n  --timer-property=RandomizedDelaySec=120 \\\n  --property=Type=oneshot \\\n  --property=DynamicUser=yes \\\n  --property=MemoryMax=256M \\\n  --property=CPUQuota=20% \\\n  --property=StandardOutput=journal \\\n  -- /usr/local/bin/audit-collector --mode=fast\n\nsystemctl status \"${UNIT_NAME}.timer\" --no-pager",
+          "explanation": "Скрипт валидирует выражение OnCalendar= до регистрации, после чего создаёт временные юниты в /run/systemd/transient/ без записи на диск в /etc/systemd/system. Флаги --timer-property задают параметры .timer юнита, а --property настраивают изоляцию и квоты самого .service. Идеально для CI/CD-пайплайнов, динамических агентов и одноразового отложенного запуска через --on-active=15m."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "systemctl list-timers --all --no-pager",
+          "desc": "Показать все активные и неактивные таймеры: время следующего запуска (NEXT), остаток (LEFT), прошлое срабатывание (LAST/PASSED) и целевой юнит."
+        },
+        {
+          "cmd": "systemd-analyze calendar --iterations=5 \"Mon..Fri *-*-* 03:00:00 UTC\"",
+          "desc": "Проверить синтаксис OnCalendar=, увидеть нормализованную форму и 5 ближайших точных меток срабатывания."
+        },
+        {
+          "cmd": "systemd-analyze timespan \"2h 15m 500ms\"",
+          "desc": "Проверить парсинг интервала времени для AccuracySec=, OnUnitInactiveSec= или RandomizedDelaySec= с точностью до микросекунд."
+        },
+        {
+          "cmd": "journalctl -u cert-renew.timer -u cert-renew.service --since \"1 hour ago\" -o short-iso",
+          "desc": "Объединить в единой временной шкале события триггера таймера и логи выполнения самого сервиса."
+        },
+        {
+          "cmd": "systemctl start my-job.service && systemctl list-timers my-job.timer",
+          "desc": "Запустить задачу вручную вне расписания (стартует .service, а не .timer) и проверить пересчёт таймера для OnUnitActiveSec/OnUnitInactiveSec."
+        }
+      ],
+      "subject": "linux",
+      "shortTitle": "systemd timers архитектура",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-mxl3kn4o-7gtn",
+      "slug": "программист-встраиваемых-систем-вопросы-к-собесе",
+      "createdAt": "2026-12-13T00:20:18.840Z",
+      "title": "Диагностика входящего трафика без Wireshark: взгляд Embedded-инженера",
+      "topic": "Программист встраиваемых систем. Вопросы к собеседованию. Как оценить какие пакеты приходят на сетевую карту без wireshark",
+      "mode": "pro",
+      "summary": "Разбираем прохождение пакета от сетевой карты до userspace в Linux, методы оценки трафика и потерь без GUI (sysfs, procfs, tcpdump, AF_PACKET, eBPF) и ключевые вопросы на собеседованиях для разработчиков встраиваемых систем.",
+      "theorySections": [
+        {
+          "heading": "1. Архитектура RX-пути в Linux и почему на Embedded нет Wireshark",
+          "body": "На встраиваемых системах (Yocto, Buildroot, OpenWrt) графический стек, libwireshark и десятки мегабайт диссекторов отсутствуют из-за ограничений Flash/RAM и риска эффекта наблюдателя. Копирование каждого кадра в userspace и его разбор на слабом ARM/MIPS CPU вызывают деградацию задержек и потери пакетов. На собеседовании важно четко описать путь входящего кадра: PHY принимает сигнал и передает его по MII/RGMII/SGMII в MAC; MAC проверяет FCS (CRC32) и аппаратный фильтр MAC-адресов (если не включен promiscuous mode); DMA-контроллер пишет кадр в кольцевой буфер RX Ring в RAM и генерирует прерывание (Hard IRQ); драйвер отключает прерывания и планирует NAPI poll в контексте softirq (NET_RX_SOFTIRQ); на уровне драйвера может отработать XDP (eXpress Data Path) до аллокации sk_buff; далее создается структура sk_buff (skb), отрабатывают tc ingress, ответвление для AF_PACKET (сюда подключается tcpdump/libpcap) и стек L3/L4; в финале полезная нагрузка попадает в буфер приема сокета (sk_rmem_alloc, ограниченный SO_RCVBUF и net.core.rmem_max)."
+        },
+        {
+          "heading": "2. Оценка входящего трафика без захвата payload: счетчики ядра и железа",
+          "body": "Перед запуском снифферов необходимо определить, какие пакеты реально доходят до NIC и где они теряются. Аппаратный уровень проверяется через ethtool -S eth0 и /sys/class/net/eth0/statistics/: ошибки rx_crc_errors и rx_frame_errors указывают на проблемы PHY, кабеля, помехи или неверные тайминги RGMII (skew) и duplex mismatch; рост rx_missed_errors и rx_fifo_errors означает, что FIFO сетевой карты переполняется из-за медленного вычитывания DMA или малого размера RX ring (проверяется через ethtool -g eth0). Уровень softirq отслеживается в /proc/net/softnet_stat (одна строка на ядро CPU в hex): 1-й столбец — обработанные пакеты, 2-й — дропы из-за переполнения net.core.netdev_max_backlog, 3-й — time_squeeze (ядро не успело разобрать все пакеты за один NAPI budget net.core.netdev_budget). Уровень L4 оценивается в /proc/net/snmp (например, Udp: RcvbufErrors) или через nstat: рост ошибок при нулевых потерях на NIC означает, что userspace-приложение не успевает вызывать recv()."
+        },
+        {
+          "heading": "3. Консольные методы инспекции: tcpdump, BPF, AF_PACKET и eBPF",
+          "body": "Когда счетчиков недостаточно и нужно видеть типы и заголовки приходящих пакетов, используется tcpdump с обязательными флагами -nn (отключить DNS/port lookup, иначе резолвер создаст лишний трафик и блокировки), -e (вывод L2 MAC и VLAN) и -c N (ограничить число пакетов). Критический нюанс для собеседования: фильтр захвата (например, 'vlan and udp port 5000') компилируется libpcap в байткод cBPF/eBPF и исполняется внутри ядра до копирования кадра в ring buffer userspace, что на порядки снижает нагрузку. По умолчанию tcpdump переводит интерфейс в promiscuous mode, что заставляет MAC пропускать чужой unicast; для чистого замера нагрузки используйте ключ -p (--no-promiscuous-mode). Если tcpdump не входит в образ rootfs, используют либо минимальный бинарник поверх AF_PACKET (SOCK_RAW с фильтрацией PACKET_OUTGOING или TPACKET_V3 mmap ring для high-load), либо динамическую трассировку eBPF/bpftrace по tracepoint net:netif_receive_skb — она позволяет собирать гистограммы длин и счетчики протоколов в ядре без копирования данных в userspace."
+        },
+        {
+          "heading": "4. Типичные вопросы на собеседовании: Endianness, Alignment и VLAN Offload",
+          "body": "На интервью для embedded-позиций часто просят написать или проревьюить парсер сырых кадров. Ключевые ловушки: 1) Сетевой порядок байт (Big-Endian) против host order (обычно Little-Endian на x86/ARM) — забытые ntohs/ntohl дают неверные EtherType и порты. 2) Выравнивание памяти (Alignment): на ARMv5/v7, MIPS и некоторых RISC-V приведение указателя uint8_t* из буфера пакета к структуре вроде (struct iphdr*)(buf + 14) вызывает невыровненный доступ (14 не кратно 4!), что ведет к SIGBUS или медленной эмуляции в ядре; идиоматичный способ в C — memcpy в локальную структуру или побайтовое чтение (get_unaligned_be16). Использование __attribute__((packed)) решает SIGBUS, но заставляет компилятор генерировать медленные побайтовые инструкции. 3) VLAN hardware offloading: при включенном rx-vlan-offload (ethtool -k eth0) драйвер удаляет 4-байтный тег 802.1Q (0x8100) из кадра и кладет его в поле vlan_tci структуры sk_buff, поэтому сырой сокет без чтения ancillary data (PACKET_AUXDATA через recvmsg) тега в payload не увидит."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-mxl3kn4o-5quh",
+          "title": "Zero-dependency мониторинг RX-трафика и ошибок в BusyBox ash",
+          "filename": "rx_probe_sysfs.sh",
+          "language": "bash",
+          "code": "IF=\"${1:-eth0}\"; S=\"/sys/class/net/$IF/statistics\"; [ -d \"$S\" ] || { echo \"No interface $IF\"; exit 1; }; read p1 < \"$S/rx_packets\"; read b1 < \"$S/rx_bytes\"; read d1 < \"$S/rx_dropped\"; read e1 < \"$S/rx_errors\"; sleep 1; read p2 < \"$S/rx_packets\"; read b2 < \"$S/rx_bytes\"; read d2 < \"$S/rx_dropped\"; read e2 < \"$S/rx_errors\"; echo \"IF=$IF rx_pps=$((p2-p1)) rx_bps=$(((b2-b1)*8)) drop_s=$((d2-d1)) err_s=$((e2-e1))\"; grep -H . \"$S\"/rx_*_errors 2>/dev/null | grep -v ':0$' || echo \"No non-zero rx_*_errors\"; awk '{print \"CPU\" NR-1, \"proc_hex=\" $1, \"drop_hex=\" $2, \"squeeze_hex=\" $3}' /proc/net/softnet_stat",
+          "explanation": "Скрипт работает на чистом BusyBox без tcpdump, ethtool и python. Замеряет дельту за 1 секунду напрямую из sysfs (rx_pps, битрейт, дропы, ошибки), отфильтровывает ненулевые аппаратные счетчики rx_*_errors (CRC, FIFO, missed, length) и выводит состояние очередей softirq по каждому ядру CPU из /proc/net/softnet_stat."
+        },
+        {
+          "id": "ex-mxl3kn4o-b2nb",
+          "title": "Минималистичный инспектор входящих кадров через AF_PACKET (кросс-компиляция без libpcap)",
+          "filename": "raw_rx_inspector.go",
+          "language": "go",
+          "code": "package main; import (\"encoding/binary\"; \"fmt\"; \"net\"; \"os\"; \"syscall\"; \"unsafe\"); func htons(v uint16) uint16 { var b [2]byte; binary.BigEndian.PutUint16(b[:], v); return *(*uint16)(unsafe.Pointer(&b[0])) }; func main() { ifName := \"eth0\"; if len(os.Args) > 1 { ifName = os.Args[1] }; iface, err := net.InterfaceByName(ifName); if err != nil { panic(err) }; proto := htons(0x0003); fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW, int(proto)); if err != nil { panic(err) }; defer syscall.Close(fd); sll := syscall.SockaddrLinklayer{Protocol: proto, Ifindex: iface.Index}; if err := syscall.Bind(fd, &sll); err != nil { panic(err) }; buf := make([]byte, 2048); for { n, sa, err := syscall.Recvfrom(fd, buf, 0); if err != nil { continue }; ll := sa.(*syscall.SockaddrLinklayer); if ll.Pkttype == 4 || n < 14 { continue }; off := 14; ethType := binary.BigEndian.Uint16(buf[12:14]); if ethType == 0x8100 && n >= 18 { ethType = binary.BigEndian.Uint16(buf[16:18]); off = 18 }; if ethType == 0x0800 && n >= off+20 { ihl := int(buf[off]&0x0f) * 4; if ihl < 20 || n < off+ihl { continue }; ipProto := buf[off+9]; src := net.IP(buf[off+12 : off+16]); dst := net.IP(buf[off+16 : off+20]); fmt.Println(\"RX\", \"pkttype=\", ll.Pkttype, \"len=\", n, \"ip_proto=\", ipProto, src.String(), \"->\", dst.String()) } else { fmt.Println(\"RX\", \"pkttype=\", ll.Pkttype, \"len=\", n, \"ethertype=\", fmt.Sprintf(\"0x%04x\", ethType)) } } }",
+          "explanation": "Статический бинарник (CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build) открывает raw-сокет на уровне L2 (ETH_P_ALL = 0x0003 в сетевом порядке байт) и привязывается к конкретному интерфейсу. Важная деталь: проверка ll.Pkttype == 4 отсекает исходящие пакеты (PACKET_OUTGOING), которые ядро дублирует на ETH_P_ALL. Код корректно обрабатывает невыровненные L2/L3-заголовки, теги 802.1Q (0x8100) и проверяет длину IHL перед чтением IP-полей."
+        },
+        {
+          "id": "ex-mxl3kn4o-c0jc",
+          "title": "Профилирование входящего трафика на уровне ядра через bpftrace без копирования payload",
+          "filename": "kernel_rx_profile.bt",
+          "language": "text",
+          "code": "bpftrace -e 'tracepoint:net:netif_receive_skb { $dev = str(args->name); @rx_cnt[$dev] = count(); @rx_bytes[$dev] = sum(args->len); @size_dist[$dev] = hist(args->len); } interval:s:5 { time(); print(@rx_cnt); print(@rx_bytes); print(@size_dist); clear(@rx_cnt); clear(@rx_bytes); clear(@size_dist); }'",
+          "explanation": "Однострочник eBPF/bpftrace подключается к tracepoint netif_receive_skb сразу после обработки драйвером и NAPI. Вся агрегация (счетчик пакетов, сумма байт, логарифмическая гистограмма размеров кадра) происходит в eBPF-мапах внутри ядра. В userspace каждые 5 секунд передаются только готовые статистики — это позволяет оценить профиль нагрузки (например, поток мелких 64-байтных кадров vs MTU 1500) даже при сотнях тысяч pps на embedded CPU."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "tcpdump -i eth0 -nn -p -e -c 50 'not port 22'",
+          "desc": "Захватить 50 первых кадров на eth0 без DNS-резолвинга (-nn), без перевода карты в promiscuous mode (-p), с L2-заголовками (-e) и исключением текущей SSH-сессии."
+        },
+        {
+          "cmd": "tcpdump -i eth0 -d 'ether proto 0x0800 and udp port 5000'",
+          "desc": "Показать cBPF-инструкции ядра, в которые компилируется фильтр захвата — полезно для проверки корректности смещений при отладке на собеседовании."
+        },
+        {
+          "cmd": "ethtool -S eth0 | grep -iE 'drop|err|miss|fifo|crc|over'",
+          "desc": "Быстро локализовать аппаратные потери и ошибки уровня PHY/MAC/DMA в статистике драйвера сетевой карты."
+        },
+        {
+          "cmd": "ip -s -s link show dev eth0",
+          "desc": "Вывести расширенные RX/TX счетчики интерфейса (dropped, overrun, frame, carrier) средствами iproute2 без дополнительных утилит."
+        },
+        {
+          "cmd": "nstat -az 'Udp*' 'IpExt*'",
+          "desc": "Проверить счетчики L3/L4-стека (включая UdpInErrors и UdpRcvbufErrors), чтобы отличить сетевые потери от переполнения буферов сокета в приложении."
+        }
+      ],
+      "subject": "embedded",
+      "shortTitle": "Диагностика входящего трафика",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-bash-pipes-pro",
+      "slug": "bash-pipes-awk-sed",
+      "title": "Конвейеры Linux: awk, sed и потоковая обработка логов",
+      "topic": "Bash и обработка потоков в Linux",
+      "mode": "pro",
+      "summary": "Глубокий разбор конвейеров (pipes), перенаправления файловых дескрипторов и однострочников awk/sed для анализа логов без лишних аллокаций.",
+      "theorySections": [
+        {
+          "heading": "1. Файловые дескрипторы и zero-copy конвейеры",
+          "body": "Оператор `|` связывает stdout (fd 1) левого процесса со stdin (fd 0) правого через буфер ядра (`pipefs`, обычно 64 КБ). Для разделения ошибок используйте `2>&1` или `2>err.log`. Чтобы не буферизовать построчный вывод в длинных конвейерах, применяйте `stdbuf -oL`."
+        },
+        {
+          "heading": "2. Обработка полей через awk и потоковое редактирование sed",
+          "body": "`awk` автоматически бьет каждую строку на поля `$1..$NF` и отлично подходит для агрегации по колонкам и ассоциативных массивов. `sed` работает как потоковый редактор на регулярных выражениях — идеален для фильтрации диапазонов и замен на лету."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-bash-log-analyzer",
+          "title": "Анализатор топ-IP и 5xx ошибок из access.log",
+          "filename": "analyze_nginx.sh",
+          "language": "bash",
+          "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nLOG_FILE=\"${1:-/var/log/nginx/access.log}\"\n\nawk '$9 >= 500 {\n  count[$1]++\n  total++\n}\nEND {\n  printf \"Всего 5xx ошибок: %d\\n\", total\n  for (ip in count) {\n    printf \"%6d  %s\\n\", count[ip], ip\n  }\n}' \"$LOG_FILE\" | sort -rn | head -n 10",
+          "explanation": "Один проход `awk` без промежуточных `grep` и `cut` считает все 5xx статусы по IP-адресам и передает итоговую таблицу в `sort -rn`."
+        },
+        {
+          "id": "ex-sed-config-patch",
+          "title": "Безопасная замена параметров в systemd/ini конфиге",
+          "filename": "patch_conf.sh",
+          "language": "bash",
+          "code": "sed -E -i.bak 's/^(MaxClients)[[:space:]]*=[[:space:]]*[0-9]+/\\1 = 256/' /etc/app/server.conf",
+          "explanation": "Флаг `-i.bak` создает резервную копию перед патчем, а `-E` включает расширенные регулярные выражения без лишнего экранирования групп."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "set -euo pipefail",
+          "desc": "Строгий режим скрипта: выход при ошибке и падении любой части пайпа"
+        },
+        {
+          "cmd": "awk -F: '{print $1, $NF}'",
+          "desc": "Вывод первого и последнего поля с разделителем `:`"
+        },
+        {
+          "cmd": "sed -n '10,25p' file.log",
+          "desc": "Печать только строк с 10 по 25"
+        },
+        {
+          "cmd": "tee -a build.log",
+          "desc": "Дублирование вывода одновременно в терминал и файл"
+        }
+      ],
+      "createdAt": "2026-12-10T10:00:00.000Z",
+      "subject": "linux",
+      "shortTitle": "Конвейеры awk/sed",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-python-loops-kid",
+      "slug": "python-loops-for-beginners",
+      "title": "Циклы в Python: как научить компьютер повторять команды",
+      "topic": "Циклы и списки в Python",
+      "mode": "kid",
+      "summary": "Простыми словами о том, как цикл `for` помогает роботу делать скучные повторяющиеся дела за секунду, вместо того чтобы писать один и тот же код 100 раз.",
+      "theorySections": [
+        {
+          "heading": "1. Что такое цикл?",
+          "body": "Представь, что ты собираешь рюкзак и кладёшь туда 5 учебников. Вместо того чтобы говорить «возьми книгу, положи; возьми книгу, положи» 5 раз, проще сказать: «Повтори 5 раз: положи книгу в рюкзак». В программировании это и есть цикл!"
+        },
+        {
+          "heading": "2. Цикл for и волшебная функция range()",
+          "body": "Команда `range(1, 6)` создаёт счётчик от 1 до 5 (последнее число 6 не включается, как будто мы остановились прямо перед ним). Переменная `step` на каждом круге берет следующее число."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-kid-rocket",
+          "title": "Обратный отсчёт перед запуском ракеты",
+          "filename": "rocket_launch.py",
+          "language": "python",
+          "code": "for sec in range(5, 0, -1):\n    print(f\"До старта: {sec}...\")\n\nprint(\"Поехали! Ракета полетела в космос!\")",
+          "explanation": "Мы указали шаг `-1`, поэтому счётчик пошёл назад: 5, 4, 3, 2, 1, а после цикла программа напечатала финальное сообщение."
+        },
+        {
+          "id": "ex-kid-inventory",
+          "title": "Рюкзак путешественника (список предметов)",
+          "filename": "backpack.py",
+          "language": "python",
+          "code": "backpack = [\"фонарик\", \"компас\", \"яблоко\", \"карта\"]\n\nfor item in backpack:\n    print(\"В рюкзаке лежит:\", item)",
+          "explanation": "Цикл `for` по очереди достаёт каждый предмет из списка `backpack` и печатает его название."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "for i in range(5):",
+          "desc": "Повторить блок кода 5 раз (i будет 0, 1, 2, 3, 4)"
+        },
+        {
+          "cmd": "print(\"Привет!\")",
+          "desc": "Вывести текст на экран консоли"
+        },
+        {
+          "cmd": "len(spisok)",
+          "desc": "Узнать, сколько элементов лежит в списке"
+        }
+      ],
+      "createdAt": "2026-12-10T10:15:00.000Z",
+      "subject": "python",
+      "shortTitle": "Циклы Python",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-python-async-pro",
+      "slug": "python-asyncio-taskgroup",
+      "title": "Асинхронный Python: event loop, TaskGroup и защита от блокировок",
+      "shortTitle": "Асинхронный Python",
+      "subject": "python",
+      "topic": "Асинхронный Python asyncio",
+      "mode": "pro",
+      "summary": "Кооперативная многозадачность в asyncio, структурированный параллелизм через TaskGroup (Python 3.11+), ограничение нагрузки семафорами и вынос блокирующих вызовов в пул потоков.",
+      "theorySections": [
+        {
+          "heading": "1. Event loop и почему синхронный код убивает asyncio",
+          "body": "Один цикл событий (event loop) переключает корутины только в точках `await`. Любой блокирующий вызов (`time.sleep`, синхронный драйвер БД, тяжёлый парсинг JSON) замораживает все задачи в потоке. Для CPU/legacy-I/O используйте `await asyncio.to_thread(fn, ...)` — это перенесёт работу в ThreadPoolExecutor без блокировки цикла."
+        },
+        {
+          "heading": "2. Structured Concurrency: asyncio.TaskGroup и Semaphore",
+          "body": "В отличие от `asyncio.gather()`, блок `async with asyncio.TaskGroup() as tg:` гарантирует отмену оставшихся задач при падении любой из них и поднимает `ExceptionGroup`. Чтобы не положить внешний API сотней одновременных сокетов, оборачивайте запросы в `asyncio.Semaphore(limit)`."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-py-async-poller",
+          "title": "Параллельный опрос микросервисов с таймаутами и лимитом соединений",
+          "filename": "health_poller.py",
+          "language": "python",
+          "code": "import asyncio\nimport time\n\nasync def check_node(sem: asyncio.Semaphore, host: str) -> tuple[str, bool]:\n    async with sem:\n        try:\n            async with asyncio.timeout(1.5):\n                await asyncio.sleep(0.15)  # имитация сетевого I/O\n                return host, not host.endswith(\"dead\")\n        except TimeoutError:\n            return host, False\n\nasync def main() -> None:\n    nodes = [\"api-1\", \"api-2\", \"cache-dead\", \"db-1\", \"worker-1\"]\n    sem = asyncio.Semaphore(3)\n    results: list[asyncio.Task[tuple[str, bool]]] = []\n\n    started = time.perf_counter()\n    async with asyncio.TaskGroup() as tg:\n        for node in nodes:\n            results.append(tg.create_task(check_node(sem, node)))\n\n    for task in results:\n        host, ok = task.result()\n        print(f\"{host:12s} -> {'UP' if ok else 'DOWN'}\")\n    print(f\"Готово за {time.perf_counter() - started:.2f} с\")\n\nasyncio.run(main())",
+          "explanation": "Semaphore(3) ограничивает число одновременных корутин, а `asyncio.timeout(1.5)` защищает от зависших TCP-соединений."
+        },
+        {
+          "id": "ex-py-to-thread",
+          "title": "Безопасный вызов блокирующей функции из корутины",
+          "filename": "blocking_bridge.py",
+          "language": "python",
+          "code": "import asyncio\nimport hashlib\n\ndef heavy_hash(payload: bytes) -> str:\n    return hashlib.pbkdf2_hmac(\"sha256\", payload, b\"salt\", 200_000).hex()\n\nasync def process_token(data: bytes) -> str:\n    return await asyncio.to_thread(heavy_hash, data)\n\nprint(asyncio.run(process_token(b\"neuroshell\")))",
+          "explanation": "`asyncio.to_thread` освобождает event loop на время вычислений PBKDF2, позволяя серверу обслуживать другие запросы."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "async with asyncio.TaskGroup() as tg:",
+          "desc": "Безопасный запуск группы конкурентных задач"
+        },
+        {
+          "cmd": "async with asyncio.timeout(2.0):",
+          "desc": "Отмена корутины по таймауту (Python 3.11+)"
+        },
+        {
+          "cmd": "await asyncio.to_thread(fn, arg)",
+          "desc": "Запуск блокирующей функции в отдельном потоке"
+        },
+        {
+          "cmd": "asyncio.Semaphore(10)",
+          "desc": "Ограничение параллелизма до 10 одновременных операций"
+        }
+      ],
+      "createdAt": "2026-12-10T09:00:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-python-generators-pro",
+      "slug": "python-generators-context-managers",
+      "title": "Генераторы, ленивые пайплайны и contextmanager в Python",
+      "shortTitle": "Генераторы Python",
+      "subject": "python",
+      "topic": "Генераторы и менеджеры контекста Python",
+      "mode": "pro",
+      "summary": "Потоковая обработка файлов любого размера за O(1) по памяти через yield, композиция генераторов и написание собственных менеджеров ресурсов.",
+      "theorySections": [
+        {
+          "heading": "1. Ленивые вычисления через yield",
+          "body": "Функция с `yield` возвращает объект-генератор, который вычисляет следующий элемент только при вызове `next()`. Цепочка из 3–4 генераторов (`open -> filter -> parse -> take`) читает 20 ГБ логов, занимая несколько килобайт RAM."
+        },
+        {
+          "heading": "2. Декоратор @contextmanager",
+          "body": "Вместо громоздких классов с `__enter__`/`__exit__` достаточно обернуть функцию с одним `yield` декоратором `contextlib.contextmanager`. Блок `finally:` гарантированно освободит сокет или временный файл даже при исключении."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-py-gen-pipeline",
+          "title": "Ленивый конвейер фильтрации логов без загрузки файла в память",
+          "filename": "stream_logs.py",
+          "language": "python",
+          "code": "from contextlib import contextmanager\nimport time\n\n@contextmanager\ndef measure(label: str):\n    t0 = time.perf_counter()\n    try:\n        yield\n    finally:\n        print(f\"[{label}] {(time.perf_counter() - t0) * 1000:.2f} ms\")\n\ndef parse_errors(lines):\n    for line in lines:\n        if \"ERROR\" in line:\n            yield line.strip()\n\nsample = [\"INFO ok\", \"ERROR disk full\", \"INFO ping\", \"ERROR timeout\"]\nwith measure(\"log-scan\"):\n    for err in parse_errors(sample):\n        print(\"->\", err)",
+          "explanation": "Контекстный менеджер `measure` замеряет время работы всего блока `with`, а генератор `parse_errors` отдаёт строки по одной."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "yield item",
+          "desc": "Лениво вернуть элемент из генератора и сохранить состояние стека"
+        },
+        {
+          "cmd": "yield from sub_gen",
+          "desc": "Делегировать итерацию вложенному генератору"
+        },
+        {
+          "cmd": "@contextmanager",
+          "desc": "Создать менеджер контекста из функции-генератора"
+        },
+        {
+          "cmd": "itertools.islice(gen, 10)",
+          "desc": "Взять первые 10 элементов из бесконечного или потокового генератора"
+        }
+      ],
+      "createdAt": "2026-12-10T09:15:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-python-conditions-kid",
+      "slug": "python-if-else-quest",
+      "title": "Условия if, elif, else в Python: создаём мини-игру с выбором",
+      "shortTitle": "Условия Python",
+      "subject": "python",
+      "topic": "Условия if / else для игры",
+      "mode": "kid",
+      "summary": "Как научить программу принимать решения: проверяем пароли, очки игрока и наличие ключей в рюкзаке.",
+      "theorySections": [
+        {
+          "heading": "1. Развилка дорог: если (if) и иначе (else)",
+          "body": "В жизни мы постоянно выбираем: «ЕСЛИ идёт дождь — берём зонт, ИНАЧЕ — идём в кепке». В Python слово «ЕСЛИ» пишется как `if`, «ИНАЧЕ ЕСЛИ» — `elif`, а «ИНАЧЕ» — `else`."
+        },
+        {
+          "heading": "2. Проверка двойным равно == и оператор in",
+          "body": "Одно равно `=` кладёт значение в коробку-переменную (`hp = 100`), а два равно `==` спрашивают: «Они одинаковые?». Слово `in` проверяет, есть ли предмет внутри списка."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-kid-quest-door",
+          "title": "Загадка секретной двери в игре",
+          "filename": "secret_door.py",
+          "language": "python",
+          "code": "inventory = [\"факел\", \"золотой ключ\"]\nenergy = 10\n\nif \"золотой ключ\" in inventory and energy >= 5:\n    print(\"Щёлк! Секретная дверь открылась!\")\nelif energy < 5:\n    print(\"Ты устал, нужно отдохнуть.\")\nelse:\n    print(\"Нужен золотой ключ!\")",
+          "explanation": "Команда `and` требует, чтобы оба условия были правдой одновременно."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "if a == b:",
+          "desc": "Проверить, равны ли значения a и b"
+        },
+        {
+          "cmd": "elif x > 10:",
+          "desc": "Дополнительная проверка, если первое условие не подошло"
+        },
+        {
+          "cmd": "\"ключ\" in bag",
+          "desc": "Проверить, есть ли предмет в списке bag"
+        }
+      ],
+      "createdAt": "2026-12-10T10:30:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-embedded-isr-pro",
+      "slug": "embedded-c-isr-volatile-rtos",
+      "title": "Встраиваемые системы: прерывания ISR, volatile и FreeRTOS очереди",
+      "shortTitle": "Прерывания и RTOS",
+      "subject": "embedded",
+      "topic": "Прерывания ISR, volatile и FreeRTOS на C",
+      "mode": "pro",
+      "summary": "Работа с memory-mapped регистрами MCU на C, роль volatile при оптимизации -O2, lock-free кольцевые буферы в ISR и пробуждение задач FreeRTOS.",
+      "theorySections": [
+        {
+          "heading": "1. Зачем нужен volatile для регистров и флагов ISR",
+          "body": "Компилятор с `-O2` кэширует чтение обычной переменной в регистре CPU и может превратить `while (!irq_flag);` в бесконечный цикл. Квалификатор `volatile` запрещает переупорядочивание и кэширование обращений к этому адресу — обязательно для MMIO (`*(volatile uint32_t *)0x40020014`) и флагов из прерываний."
+        },
+        {
+          "heading": "2. Быстрые прерывания и передача данных в задачу RTOS",
+          "body": "Внутри ISR нельзя вызывать `printf`, `malloc` или блокирующие API. Записывайте байт в lock-free SPSC ring buffer или отправляйте событие через `xQueueSendFromISR(q, &byte, &xHigherPriorityTaskWoken)` с последующим `portYIELD_FROM_ISR(...)`."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-emb-ringbuf",
+          "title": "Побитовая работа с GPIO и SPSC кольцевой буфер для UART ISR",
+          "filename": "uart_isr_ring.c",
+          "language": "c",
+          "code": "#include <stdint.h>\n#include <stdbool.h>\n\n#define GPIOA_ODR   (*(volatile uint32_t *)0x40020014U)\n#define RX_BUF_SIZE 64U\n\nstatic volatile uint8_t rx_buf[RX_BUF_SIZE];\nstatic volatile uint32_t rx_head = 0;\nstatic volatile uint32_t rx_tail = 0;\n\nvoid led_toggle(uint32_t pin) {\n    GPIOA_ODR ^= (1U << pin);\n}\n\nvoid UART1_IRQHandler(uint8_t byte) {\n    uint32_t next = (rx_head + 1U) & (RX_BUF_SIZE - 1U);\n    if (next != rx_tail) {\n        rx_buf[rx_head] = byte;\n        rx_head = next;\n    }\n}\n\nbool uart_pop(uint8_t *out) {\n    if (rx_tail == rx_head) return false;\n    *out = rx_buf[rx_tail];\n    rx_tail = (rx_tail + 1U) & (RX_BUF_SIZE - 1U);\n    return true;\n}",
+          "explanation": "Размер буфера выбран степенью двойки (64), поэтому деление по модулю заменено одной быстрой битовой операцией `& (RX_BUF_SIZE - 1U)`."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "REG |= (1U << bit)",
+          "desc": "Установить бит регистра в 1, не затронув остальные"
+        },
+        {
+          "cmd": "REG &= ~(1U << bit)",
+          "desc": "Сбросить конкретный бит регистра в 0"
+        },
+        {
+          "cmd": "REG ^= (1U << bit)",
+          "desc": "Инвертировать (переключить) состояние бита"
+        },
+        {
+          "cmd": "arm-none-eabi-size fw.elf",
+          "desc": "Проверить размеры секций .text, .data и .bss в прошивке"
+        }
+      ],
+      "createdAt": "2026-12-10T11:00:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-embedded-buses-pro",
+      "slug": "embedded-i2c-spi-uart-linux",
+      "title": "Шины I2C, SPI и UART: протоколы, CRC и работа из Embedded Linux",
+      "shortTitle": "Шины I2C/SPI/UART",
+      "subject": "embedded",
+      "topic": "Шины I2C, SPI и UART в Embedded Linux",
+      "mode": "pro",
+      "summary": "Аппаратные отличия I2C, SPI и UART, диагностика шины в Linux через i2c-tools и написание userspace-драйвера датчика на C через /dev/i2c-*.",
+      "theorySections": [
+        {
+          "heading": "1. Сравнение интерфейсов на плате",
+          "body": "I2C — 2 провода (`SDA`/`SCL`) с открытым стоком и подтяжками к питанию, адресация 7/10 бит, до ~400 кГц / 1 МГц. SPI — 4 провода (`MOSI`, `MISO`, `SCK`, `CS`), полный дуплекс на десятках МГц без ACK. UART — асинхронный канал (`TX`/`RX`), чувствительный к точности кварца (>2% дрейфа даёт framing errors)."
+        },
+        {
+          "heading": "2. Userspace I2C в Embedded Linux",
+          "body": "Через ядро (`i2c-dev`) программа открывает `/dev/i2c-1`, задаёт адрес ведомого устройства `ioctl(fd, I2C_SLAVE, addr)` и обменивается кадрами обычными `write()` / `read()` или `I2C_RDWR` для combined transactions (repeated start)."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-emb-i2c-linux",
+          "title": "Чтение ID регистра датчика BME280 через /dev/i2c-1 на C",
+          "filename": "read_bme280.c",
+          "language": "c",
+          "code": "#include <fcntl.h>\n#include <linux/i2c-dev.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <sys/ioctl.h>\n#include <unistd.h>\n\nint main(void) {\n    int fd = open(\"/dev/i2c-1\", O_RDWR);\n    if (fd < 0) return 1;\n\n    if (ioctl(fd, I2C_SLAVE, 0x76) < 0) {\n        close(fd);\n        return 1;\n    }\n\n    uint8_t reg = 0xD0; // CHIP_ID\n    uint8_t chip_id = 0;\n    write(fd, &reg, 1);\n    read(fd, &chip_id, 1);\n    printf(\"BME280 Chip ID: 0x%02X\\n\", chip_id);\n\n    close(fd);\n    return 0;\n}",
+          "explanation": "Перед чтением значения регистра 0xD0 мы записываем на шину его 1-байтовый адрес, затем читаем ответ датчика (у BME280 это 0x60)."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "i2cdetect -y 1",
+          "desc": "Просканировать адреса всех устройств на шине I2C-1"
+        },
+        {
+          "cmd": "i2cget -y 1 0x76 0xD0",
+          "desc": "Прочитать один байт из регистра 0xD0 устройства 0x76"
+        },
+        {
+          "cmd": "stty -F /dev/ttyUSB0 115200 raw",
+          "desc": "Настроить UART-порт в сырой режим 115200 бод"
+        },
+        {
+          "cmd": "dmesg | grep -iE \"spi|i2c|tty\"",
+          "desc": "Проверить сообщения ядра о шинах и портах"
+        }
+      ],
+      "createdAt": "2026-12-10T11:20:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-embedded-gpio-kid",
+      "slug": "embedded-gpio-led-button-kid",
+      "title": "Встраиваемые системы: как микроконтроллер мигает лампочкой через GPIO",
+      "shortTitle": "Светодиод и GPIO",
+      "subject": "embedded",
+      "topic": "GPIO пины, светодиод и кнопка на MicroPython",
+      "mode": "kid",
+      "summary": "Знакомство с микроконтроллерами (ESP32 / Raspberry Pi Pico): что такое ножки GPIO, логические 1 и 0 и как управлять светодиодом и кнопкой.",
+      "theorySections": [
+        {
+          "heading": "1. Что такое микроконтроллер и ножки GPIO?",
+          "body": "Микроконтроллер — это крошечный компьютер на одной микросхеме, который живёт внутри роботов, умных часов и пультов. У него есть железные ножки — GPIO. Программа может подать на ножку напряжение (`1` — лампочка горит) или выключить его (`0` — лампочка гаснет)."
+        },
+        {
+          "heading": "2. Вход (кнопка) и выход (светодиод)",
+          "body": "Ножка может работать на ВЫХОД (`Pin.OUT`), чтобы включать светодиод или мотор, или на ВХОД (`Pin.IN`), чтобы проверять, нажал ли человек кнопку."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-emb-kid-blink",
+          "title": "Мигающий маячок на MicroPython (ESP32 / Pico)",
+          "filename": "blink_beacon.py",
+          "language": "python",
+          "code": "from machine import Pin\nimport time\n\nled = Pin(25, Pin.OUT)\n\nfor step in range(5):\n    led.value(1)\n    print(\"Маячок: ВКЛ\")\n    time.sleep(0.5)\n    led.value(0)\n    print(\"Маячок: ВЫКЛ\")\n    time.sleep(0.5)",
+          "explanation": "`led.value(1)` подаёт сигнал на ножку 25, а `time.sleep(0.5)` ждёт полсекунды, чтобы глаз успел увидеть вспышку."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "Pin(25, Pin.OUT)",
+          "desc": "Настроить пин 25 как выход (для лампочки)"
+        },
+        {
+          "cmd": "Pin(14, Pin.IN, Pin.PULL_UP)",
+          "desc": "Настроить пин 14 как вход для кнопки"
+        },
+        {
+          "cmd": "led.value(1)",
+          "desc": "Включить напряжение на выходе"
+        }
+      ],
+      "createdAt": "2026-12-10T11:40:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-embedded-sensors-kid",
+      "slug": "embedded-smart-greenhouse-kid",
+      "title": "Датчики и умная теплица: читаем температуру в микроконтроллере",
+      "shortTitle": "Датчики MicroPython",
+      "subject": "embedded",
+      "topic": "Датчики температуры и управление вентилятором",
+      "mode": "kid",
+      "summary": "Учимся соединять показания датчика с действием: если в теплице стало жарко — микроконтроллер сам включает вентилятор.",
+      "theorySections": [
+        {
+          "heading": "1. Как компьютер чувствует мир вокруг?",
+          "body": "Датчики — это «глаза и уши» электроники. Термометр превращает тепло в число (например, `29` градусов), а программа решает, пора ли включить охлаждение."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-emb-kid-greenhouse",
+          "title": "Автоматический вентилятор для теплицы",
+          "filename": "greenhouse.py",
+          "language": "python",
+          "code": "def check_climate(temp_c: int) -> str:\n    if temp_c >= 28:\n        return \"Вентилятор: ВКЛ (жарко!)\"\n    elif temp_c <= 16:\n        return \"Обогрев: ВКЛ (прохладно)\"\n    else:\n        return \"Климат в норме\"\n\nfor t in [15, 22, 30]:\n    print(f\"{t}°C -> {check_climate(t)}\")",
+          "explanation": "Программа проверяет температуру и выбирает нужную команду для реле вентилятора или обогревателя."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "adc.read_u16()",
+          "desc": "Считать число от 0 до 65535 с аналогового датчика"
+        },
+        {
+          "cmd": "if temp >= 28:",
+          "desc": "Принять решение при превышении порога"
+        }
+      ],
+      "createdAt": "2026-12-10T11:55:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-linux-systemd-pro",
+      "slug": "linux-systemd-cgroups-journalctl",
+      "title": "Сервисы systemd, лимиты cgroups v2 и диагностика через journalctl",
+      "shortTitle": "Сервисы systemd",
+      "subject": "linux",
+      "topic": "systemd сервисы и journalctl",
+      "mode": "pro",
+      "summary": "Создание отказоустойчивых unit-файлов systemd с изоляцией файловой системы, лимитами памяти cgroups и быстрым разбором сбоев в journald.",
+      "theorySections": [
+        {
+          "heading": "1. Изоляция и перезапуск unit-сервисов",
+          "body": "Боевой сервис должен ограничивать права (`NoNewPrivileges=yes`, `ProtectSystem=strict`), иметь `Restart=on-failure` и `RestartSec=3`, а также жёсткий потолок памяти `MemoryMax=512M` через cgroups v2, чтобы утечка памяти не вызвала OOM-kill соседних служб."
+        },
+        {
+          "heading": "2. Индексированные логи journalctl",
+          "body": "В отличие от текстовых логов, journald хранит структурированные поля (`_PID`, `UNIT`, `PRIORITY`). Это позволяет фильтровать ошибки конкретного сервиса за последние 15 минут одной командой без грепа гигабайтов текста."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-linux-unit",
+          "title": "Защищённый production unit-файл для воркера",
+          "filename": "api-worker.service",
+          "language": "ini",
+          "code": "[Unit]\nDescription=Background Queue Worker\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=appuser\nWorkingDirectory=/opt/worker\nExecStart=/opt/worker/bin/worker --concurrency 4\nRestart=on-failure\nRestartSec=3\nMemoryMax=512M\nNoNewPrivileges=yes\nProtectSystem=strict\nReadWritePaths=/var/lib/worker\n\n[Install]\nWantedBy=multi-user.target",
+          "explanation": "Директива `ProtectSystem=strict` монтирует всю ОС в read-only для процесса, разрешая запись только в `/var/lib/worker`."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "sudo systemctl daemon-reload",
+          "desc": "Перечитать изменённые unit-файлы с диска"
+        },
+        {
+          "cmd": "journalctl -u api-worker -f -p err",
+          "desc": "Смотреть только ошибки сервиса в реальном времени"
+        },
+        {
+          "cmd": "systemd-analyze security api-worker",
+          "desc": "Аудит защищённости настроек изоляции сервиса"
+        },
+        {
+          "cmd": "systemd-cgtop",
+          "desc": "Мониторинг CPU/RAM по cgroups в реальном времени"
+        }
+      ],
+      "createdAt": "2026-12-10T12:00:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-linux-net-pro",
+      "slug": "linux-netns-iptables-diagnostics",
+      "title": "Сети Linux: namespaces (netns), маршрутизация, ss и tcpdump",
+      "shortTitle": "Сети и iptables",
+      "subject": "linux",
+      "topic": "Docker сети и iptables",
+      "mode": "pro",
+      "summary": "Как устроена изоляция сетей контейнеров под капотом через network namespaces и veth-пары, и как быстро диагностировать потерю пакетов.",
+      "theorySections": [
+        {
+          "heading": "1. Сетевые пространства имён (netns)",
+          "body": "Каждый контейнер Docker или Kubernetes Pod имеет собственный `network namespace` со своей таблицей маршрутов, сокетами и правилами фаервола. Соединение с хостом идёт через виртуальный патч-корд `veth` (один конец в контейнере, второй в Linux bridge `docker0`)."
+        },
+        {
+          "heading": "2. Быстрый триаж сети без GUI",
+          "body": "Для диагностики сокетов `ss -tulpn` быстрее и точнее устаревшего `netstat`. Проверяйте выбор маршрута через `ip route get <IP>`, а фактическое прохождение SYN/ACK — фильтром `tcpdump -nn -i any port <N>`."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-linux-veth",
+          "title": "Создание изолированной мини-сети через ip netns и veth",
+          "filename": "lab_netns.sh",
+          "language": "bash",
+          "code": "#!/usr/bin/env bash\nset -euo pipefail\n\nip netns add sandbox\nip link add veth-host type veth peer name veth-box\nip link set veth-box netns sandbox\n\nip addr add 10.200.1.1/24 dev veth-host\nip link set veth-host up\n\nip netns exec sandbox ip addr add 10.200.1.2/24 dev veth-box\nip netns exec sandbox ip link set lo up\nip netns exec sandbox ip link set veth-box up\nip netns exec sandbox ping -c 2 10.200.1.1",
+          "explanation": "Этот скрипт вручную воспроизводит базовый механизм контейнеризации сети в ядре Linux за 10 строк."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "ss -tulpn",
+          "desc": "Показать все слушающие TCP/UDP сокеты и их PID"
+        },
+        {
+          "cmd": "ip route get 1.1.1.1",
+          "desc": "Узнать точный интерфейс и шлюз до адреса"
+        },
+        {
+          "cmd": "tcpdump -nn -i any port 5432",
+          "desc": "Перехват пакетов PostgreSQL без DNS-резолвинга"
+        },
+        {
+          "cmd": "iptables -t nat -L -n -v",
+          "desc": "Проверить NAT-правила и счётчики пакетов"
+        }
+      ],
+      "createdAt": "2026-12-10T12:20:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-linux-nav-kid",
+      "slug": "linux-cli-navigation-kid",
+      "title": "Первые команды Linux: путешествие по папкам без мышки (pwd, ls, cd)",
+      "shortTitle": "Команды ls и cd",
+      "subject": "linux",
+      "topic": "Первые команды Linux: ls и cd",
+      "mode": "kid",
+      "summary": "Учимся ориентироваться в консоли Linux как хакеры в кино: узнаём своё местоположение, открываем папки, создаём файлы и читаем заметки.",
+      "theorySections": [
+        {
+          "heading": "1. Дерево папок и три главные команды",
+          "body": "В консоли нет картинок папок, поэтому нужно спрашивать систему словами: `pwd` — «где я сейчас?», `ls` — «что лежит в этой папке?», `cd имя` — «войди внутрь папки». Чтобы подняться на шаг назад (в родительскую папку), набери `cd ..`."
+        },
+        {
+          "heading": "2. Создание и чтение файлов",
+          "body": "Команда `mkdir base` создаёт новую папку `base`, а `cat note.txt` мгновенно печатает содержимое текстового файла прямо в консоль."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-kid-linux-base",
+          "title": "Создаём секретную папку и читаем записку в терминале",
+          "filename": "secret_base.sh",
+          "language": "bash",
+          "code": "mkdir -p ~/secret_base\ncd ~/secret_base\necho \"Пароль от штаба: 42\" > note.txt\npwd\nls -la\ncat note.txt",
+          "explanation": "Сначала мы создали папку `secret_base`, зашли в неё командой `cd`, записали текст в `note.txt` и вывели его на экран через `cat`."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "pwd",
+          "desc": "Показать полный путь к текущей папке"
+        },
+        {
+          "cmd": "ls -la",
+          "desc": "Показать все файлы, даже скрытые (с точкой)"
+        },
+        {
+          "cmd": "cd ..",
+          "desc": "Вернуться на один уровень вверх"
+        },
+        {
+          "cmd": "cat file.txt",
+          "desc": "Показать текст внутри файла"
+        }
+      ],
+      "createdAt": "2026-12-10T12:40:00.000Z",
+      "completedCount": 0
+    },
+    {
+      "id": "lesson-linux-scripts-kid",
+      "slug": "linux-chmod-bash-script-kid",
+      "title": "Свой первый скрипт в Linux: команда chmod +x и приветствие",
+      "shortTitle": "Права и скрипты",
+      "subject": "linux",
+      "topic": "Скрипты bash и права chmod +x",
+      "mode": "kid",
+      "summary": "Как превратить обычный текстовый файл в настоящую программу-команду Linux, которая здоровается с пользователем и показывает время.",
+      "theorySections": [
+        {
+          "heading": "1. Почему скрипт сначала не запускается?",
+          "body": "Linux бережёт компьютер от случайных вирусов: новый файл нельзя запустить как программу, пока ты не разрешишь это командой `chmod +x имя_файла`. Плюс `+x` означает «разрешить выполнение» (eXecute)."
+        }
+      ],
+      "examples": [
+        {
+          "id": "ex-kid-greeter",
+          "title": "Дружелюбный скрипт-помощник",
+          "filename": "hello.sh",
+          "language": "bash",
+          "code": "#!/usr/bin/env bash\necho \"Привет, $USER!\"\necho \"Сегодня отличная погода в Linux: $(date +%H:%M)\"",
+          "explanation": "Первая строка `#!/usr/bin/env bash` подсказывает Linux, что файл нужно выполнять с помощью командной оболочки Bash."
+        }
+      ],
+      "cheatSheet": [
+        {
+          "cmd": "chmod +x script.sh",
+          "desc": "Сделать файл исполняемой программой"
+        },
+        {
+          "cmd": "./script.sh",
+          "desc": "Запустить свой скрипт из текущей папки"
+        },
+        {
+          "cmd": "echo \"Текст\"",
+          "desc": "Напечатать сообщение в консоль"
+        }
+      ],
+      "createdAt": "2026-12-10T12:55:00.000Z",
+      "completedCount": 0
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-bash-fill-pro",
+      "lessonId": "lesson-bash-pipes-pro",
+      "topic": "Bash и обработка потоков в Linux",
+      "title": "Дописать пайплайн подсчёта уникальных User-Agent",
+      "mode": "pro",
+      "taskType": "fill_code",
+      "language": "bash",
+      "prompt": "Допишите недостающую часть конвейера в месте `___TODO___`, чтобы отсортировать строки, посчитать количество вхождений каждого User-Agent и вывести топ-5 самых частых в порядке убывания.",
+      "codeSnippet": "cat access.log \\\n  | awk -F'\"' '{print $6}' \\\n  | ___TODO___ \\\n  | head -n 5",
+      "starterInput": "",
+      "difficulty": "middle",
+      "referenceHint": "sort | uniq -c | sort -rn",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T10:05:00.000Z",
+      "subject": "linux",
+      "shortTitle": "Пайплайн User-Agent"
+    },
+    {
+      "id": "task-python-output-kid",
+      "lessonId": "lesson-python-loops-kid",
+      "topic": "Циклы и списки в Python",
+      "title": "Угадай, что напечатает робот-счётчик",
+      "mode": "kid",
+      "taskType": "predict_output",
+      "language": "python",
+      "prompt": "Посмотри внимательно на этот код на Python и напиши, какие числа и слова появятся на экране консоли по порядку.",
+      "codeSnippet": "coins = 0\nfor day in range(1, 4):\n    coins = coins + 2\n    print(\"День\", day, \"-> монет:\", coins)",
+      "starterInput": "",
+      "difficulty": "easy",
+      "referenceHint": "День 1 -> монет: 2\nДень 2 -> монет: 4\nДень 3 -> монет: 6",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T10:20:00.000Z",
+      "subject": "python",
+      "shortTitle": "Робот-счётчик"
+    },
+    {
+      "id": "task-py-sem-pro",
+      "lessonId": "lesson-python-async-pro",
+      "subject": "python",
+      "topic": "Асинхронный Python asyncio",
+      "title": "Ограничить число одновременных задач в asyncio через Semaphore",
+      "shortTitle": "Семафор asyncio",
+      "mode": "pro",
+      "taskType": "fill_code",
+      "language": "python",
+      "prompt": "Допишите пропущенную строку на месте `___TODO___`, чтобы корутина захватывала и автоматически освобождала переданный семафор `sem` с помощью асинхронного контекстного менеджера.",
+      "codeSnippet": "async def fetch_url(sem: asyncio.Semaphore, url: str) -> int:\n    ___TODO___\n        await asyncio.sleep(0.1)\n        return 200",
+      "starterInput": "",
+      "difficulty": "middle",
+      "referenceHint": "async with sem:",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T09:10:00.000Z"
+    },
+    {
+      "id": "task-py-gen-output-pro",
+      "lessonId": "lesson-python-generators-pro",
+      "subject": "python",
+      "topic": "Генераторы и менеджеры контекста Python",
+      "title": "Угадать вывод генератора с filter и itertools.islice",
+      "shortTitle": "Вывод генератора",
+      "mode": "pro",
+      "taskType": "predict_output",
+      "language": "python",
+      "prompt": "Определите, что именно выведет в консоль этот фрагмент на Python (учитывайте ленивость генератора).",
+      "codeSnippet": "from itertools import islice\n\ndef nums():\n    for i in range(1, 10):\n        yield i * 2\n\nres = list(islice((x for x in nums() if x > 4), 3))\nprint(res)",
+      "starterInput": "",
+      "difficulty": "middle",
+      "referenceHint": "[6, 8, 10]",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T09:25:00.000Z"
+    },
+    {
+      "id": "task-py-door-fill-kid",
+      "lessonId": "lesson-python-conditions-kid",
+      "subject": "python",
+      "topic": "Условия if / else для игры",
+      "title": "Допиши условие if для проверки ключа в рюкзаке",
+      "shortTitle": "Условие двери",
+      "mode": "kid",
+      "taskType": "fill_code",
+      "language": "python",
+      "prompt": "Замени `___TODO___` на правильное условие Python, чтобы проверить, есть ли строка `\"ключ\"` внутри списка `bag`.",
+      "codeSnippet": "bag = [\"фонарик\", \"ключ\"]\nif ___TODO___:\n    print(\"Дверь открыта!\")",
+      "starterInput": "",
+      "difficulty": "easy",
+      "referenceHint": "\"ключ\" in bag",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T10:35:00.000Z"
+    },
+    {
+      "id": "task-emb-gpio-fill-pro",
+      "lessonId": "lesson-embedded-isr-pro",
+      "subject": "embedded",
+      "topic": "Прерывания ISR, volatile и FreeRTOS на C",
+      "title": "Установить 5-й бит регистра GPIO_ODR без затирания остальных битов",
+      "shortTitle": "Битовая маска GPIO",
+      "mode": "pro",
+      "taskType": "fill_code",
+      "language": "c",
+      "prompt": "Допишите битовую операцию вместо `___TODO___`, чтобы выставить бит №5 регистра `GPIOA_ODR` в 1, сохранив состояние остальных пинов порта.",
+      "codeSnippet": "void set_pin5_high(volatile uint32_t *GPIOA_ODR) {\n    *GPIOA_ODR ___TODO___;\n}",
+      "starterInput": "",
+      "difficulty": "middle",
+      "referenceHint": "|= (1U << 5)",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T11:10:00.000Z"
+    },
+    {
+      "id": "task-emb-bits-out-pro",
+      "lessonId": "lesson-embedded-isr-pro",
+      "subject": "embedded",
+      "topic": "Прерывания ISR, volatile и FreeRTOS на C",
+      "title": "Вычислить итоговое значение 8-битного регистра после побитовых масок",
+      "shortTitle": "Маски регистров C",
+      "mode": "pro",
+      "taskType": "predict_output",
+      "language": "c",
+      "prompt": "Напишите точный вывод `printf` в шестнадцатеричном формате после применения двух битовых операций к регистру `ctrl`.",
+      "codeSnippet": "uint8_t ctrl = 0x3A; // 0011 1010\nctrl |= (1U << 2);\nctrl &= ~(1U << 4);\nprintf(\"0x%02X\\n\", ctrl);",
+      "starterInput": "",
+      "difficulty": "middle",
+      "referenceHint": "0x2E",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T11:30:00.000Z"
+    },
+    {
+      "id": "task-emb-blink-kid",
+      "lessonId": "lesson-embedded-gpio-kid",
+      "subject": "embedded",
+      "topic": "GPIO пины, светодиод и кнопка на MicroPython",
+      "title": "Допиши включение светодиода на пине 25 в MicroPython",
+      "shortTitle": "Мигание LED",
+      "mode": "kid",
+      "taskType": "fill_code",
+      "language": "python",
+      "prompt": "Впиши в `___TODO___` команду для `led`, чтобы подать единицу (включить светодиод), а через полсекунды он погаснет.",
+      "codeSnippet": "from machine import Pin\nimport time\n\nled = Pin(25, Pin.OUT)\n___TODO___\ntime.sleep(0.5)\nled.value(0)",
+      "starterInput": "",
+      "difficulty": "easy",
+      "referenceHint": "led.value(1)",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T11:45:00.000Z"
+    },
+    {
+      "id": "task-emb-climate-kid",
+      "lessonId": "lesson-embedded-sensors-kid",
+      "subject": "embedded",
+      "topic": "Датчики температуры и управление вентилятором",
+      "title": "Угадай, что напечатает контроллер умной теплицы",
+      "shortTitle": "Умная теплица",
+      "mode": "kid",
+      "taskType": "predict_output",
+      "language": "python",
+      "prompt": "Датчик передал температуру 29 градусов. Что выведет эта программа на экран?",
+      "codeSnippet": "temp = 29\nif temp >= 28:\n    print(\"ВЕНТИЛЯТОР: ВКЛ\")\nelse:\n    print(\"НОРМА\")",
+      "starterInput": "",
+      "difficulty": "easy",
+      "referenceHint": "ВЕНТИЛЯТОР: ВКЛ",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T11:58:00.000Z"
+    },
+    {
+      "id": "task-linux-awk-out-pro",
+      "lessonId": "lesson-bash-pipes-pro",
+      "subject": "linux",
+      "topic": "Bash и обработка потоков в Linux",
+      "title": "Угадать вывод конвейера awk и sort -u в Linux",
+      "shortTitle": "Вывод awk/sort",
+      "mode": "pro",
+      "taskType": "predict_output",
+      "language": "bash",
+      "prompt": "Какой вывод напечатает эта команда в терминале Linux?",
+      "codeSnippet": "printf \"root:100\\nwww:80\\nroot:100\\napp:50\\n\" \\\n  | awk -F: '$2 >= 80 {print $1}' \\\n  | sort -u",
+      "starterInput": "",
+      "difficulty": "middle",
+      "referenceHint": "root\nwww",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T12:10:00.000Z"
+    },
+    {
+      "id": "task-linux-chmod-kid",
+      "lessonId": "lesson-linux-scripts-kid",
+      "subject": "linux",
+      "topic": "Скрипты bash и права chmod +x",
+      "title": "Допиши команду, которая разрешает запуск скрипта в Linux",
+      "shortTitle": "Права chmod +x",
+      "mode": "kid",
+      "taskType": "fill_code",
+      "language": "bash",
+      "prompt": "Ты написал скрипт `hello.sh`. Замени `___TODO___` на команду прав доступа, чтобы скрипт можно было запустить строкой `./hello.sh`.",
+      "codeSnippet": "___TODO___ hello.sh\n./hello.sh",
+      "starterInput": "",
+      "difficulty": "easy",
+      "referenceHint": "chmod +x",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T12:58:00.000Z"
+    },
+    {
+      "id": "task-linux-cd-out-kid",
+      "lessonId": "lesson-linux-nav-kid",
+      "subject": "linux",
+      "topic": "Первые команды Linux: ls и cd",
+      "title": "Угадай, что напечатает команда pwd после переходов cd",
+      "shortTitle": "Навигация cd/pwd",
+      "mode": "kid",
+      "taskType": "predict_output",
+      "language": "bash",
+      "prompt": "Путешественник стартовал из папки `/home/user`. Что напечатает `pwd` в самом конце?",
+      "codeSnippet": "cd /home/user\nmkdir -p games/quest\ncd games/quest\ncd ..\npwd",
+      "starterInput": "",
+      "difficulty": "easy",
+      "referenceHint": "/home/user/games",
+      "solved": false,
+      "attempts": [],
+      "createdAt": "2026-12-10T12:45:00.000Z"
+    }
+  ],
+  "suggestions": [
+    {
+      "id": "sug-mxl3scnf-0ubg",
+      "topic": "Системное программирование и I/O в Linux",
+      "title": "Асинхронный ввод-вывод на io_uring: от кольцевых буферов до zero-copy",
+      "description": "Разбор архитектуры io_uring (SQ и CQ ring buffers, барьеры памяти, режим SQPOLL) и сравнение с epoll на паттернах сетевого и дискового I/O. Реализация обработчика на C или Rust с использованием fixed buffers, registered files и корректной обработкой переполнения очереди завершения.",
+      "difficulty": "Экспертный",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code",
+      "subject": "linux",
+      "shortTitle": "Асинхронный ввод-вывод на"
+    },
+    {
+      "id": "sug-mxl3scnf-qw61",
+      "topic": "Профилирование и наблюдаемость в Linux",
+      "title": "Диагностика tail latency в продакшене через perf и bpftrace",
+      "description": "Поиск причин всплесков задержек без перезапуска сервисов: анализ off-CPU времени, конкуренции за блокировки в ядре и userspace, page faults и задержек планировщика CFS. Создание скриптов bpftrace и фильтров perf для построения гистограмм сисколлов и планирования потоков.",
+      "difficulty": "Продвинутый",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code",
+      "subject": "linux",
+      "shortTitle": "Диагностика tail latency"
+    },
+    {
+      "id": "sug-mxl3scnf-8np1",
+      "topic": "Контейнеризация и изоляция процессов",
+      "title": "Минимальный рантайм контейнеров на базе namespaces, pivot_root и cgroups v2",
+      "description": "Внутреннее устройство изоляции в Linux: комбинирование unshare и clone, настройка rootless user namespaces через uid_map, безопасная смена корневой ФС через pivot_root, проброс сети через veth-пары и управление лимитами с отслеживанием PSI в иерархии cgroups v2.",
+      "difficulty": "Продвинутый",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code",
+      "subject": "linux",
+      "shortTitle": "Минимальный рантайм контейнеров"
+    },
+    {
+      "id": "sug-mxl3scnf-5li2",
+      "topic": "Конкурентность и модель памяти",
+      "title": "Lock-free структуры данных, атомики и когерентность кэша CPU в Rust и C++",
+      "description": "Проектирование SPSC и MPSC очередей без мьютексов: выбор моделей упорядочивания памяти (Acquire/Release против SeqCst), защита от проблемы ABA через tagged pointers или epoch-based reclamation, устранение false sharing выравниванием по cache line и замер деградации под конкуренцией.",
+      "difficulty": "Экспертный",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code",
+      "subject": "embedded",
+      "shortTitle": "Lock-free структуры данных"
+    },
+    {
+      "id": "sug-mxl3scnf-yycr",
+      "topic": "Внутреннее устройство БД и транзакции",
+      "title": "Механизмы MVCC, WAL и защита от очередей блокировок в PostgreSQL",
+      "description": "Глубокий разбор хранения версий строк (xmin, xmax, HOT-обновления), причин деградации и распухания индексов, тонкой настройки autovacuum под write-heavy нагрузку и анализа графа ожиданий в pg_locks. Паттерны zero-downtime миграций с использованием lock_timeout и контролируемых ретраев.",
+      "difficulty": "Продвинутый",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code",
+      "subject": "linux",
+      "shortTitle": "Механизмы MVCC WAL"
+    },
+    {
+      "id": "sug-kid-conditions",
+      "topic": "Условия if / else в Python: игра «Угадай дверь»",
+      "title": "Как научить программу принимать решения",
+      "description": "Создаём текстовый мини-квест, где герой выбирает путь с помощью if, elif и else.",
+      "difficulty": "easy",
+      "mode": "kid",
+      "recommendedTaskType": "fill_code",
+      "subject": "python",
+      "shortTitle": "Как научить программу"
+    },
+    {
+      "id": "sug-kid-linux-nav",
+      "topic": "Первые команды Linux терминала: ls, cd, mkdir, cat",
+      "title": "Путешествие по папкам в консоли Linux",
+      "description": "Учимся ориентироваться в файловой системе без мышки как настоящий программист.",
+      "difficulty": "easy",
+      "mode": "kid",
+      "recommendedTaskType": "predict_output",
+      "subject": "linux",
+      "shortTitle": "Путешествие по папкам"
+    },
+    {
+      "id": "sug-py-pytest-pro",
+      "subject": "python",
+      "topic": "Pytest фикстуры, parametrize и monkeypatch",
+      "title": "Профессиональное тестирование кода на Pytest: фикстуры и моки",
+      "shortTitle": "Тесты на Pytest",
+      "description": "Изоляция зависимостей, параметризованные тесты и проверка граничных ошибок.",
+      "difficulty": "middle",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code"
+    },
+    {
+      "id": "sug-py-dicts-kid",
+      "subject": "python",
+      "topic": "Словари dict в Python: инвентарь героя",
+      "title": "Словари в Python: храним характеристики героя игры",
+      "shortTitle": "Словари Python",
+      "description": "Учимся связывать имя предмета с его силой или ценой как в настоящей RPG.",
+      "difficulty": "easy",
+      "mode": "kid",
+      "recommendedTaskType": "predict_output"
+    },
+    {
+      "id": "sug-emb-dma-pro",
+      "subject": "embedded",
+      "topic": "DMA и IDLE interrupt для приёма пакетов по UART в STM32",
+      "title": "Приём пакетов переменной длины через DMA + UART IDLE",
+      "shortTitle": "DMA + UART",
+      "description": "Нулевая нагрузка на ядро Cortex-M при потоковом обмене телеметрией.",
+      "difficulty": "senior",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code"
+    },
+    {
+      "id": "sug-emb-pwm-kid",
+      "subject": "embedded",
+      "topic": "ШИМ (PWM) на микроконтроллере: плавная яркость и сервопривод",
+      "title": "Плавный свет и поворот робота через ШИМ (PWM)",
+      "shortTitle": "ШИМ для робота",
+      "description": "Как менять яркость светодиода от 0% до 100% и поворачивать руку манипулятора.",
+      "difficulty": "easy",
+      "mode": "kid",
+      "recommendedTaskType": "fill_code"
+    },
+    {
+      "id": "sug-lnx-systemd-pro",
+      "subject": "linux",
+      "topic": "systemd timers вместо cron: точность и логирование",
+      "title": "Планировщик systemd timers и контроль просроченных запусков",
+      "shortTitle": "Таймеры systemd",
+      "description": "Замена cron на unit-таймеры с Persistent=true и мониторингом в journalctl.",
+      "difficulty": "middle",
+      "mode": "pro",
+      "recommendedTaskType": "fill_code"
+    },
+    {
+      "id": "sug-lnx-grep-kid",
+      "subject": "linux",
+      "topic": "Поиск текста в файлах через grep в консоли Linux",
+      "title": "Детектив в терминале: ищем секретные слова командой grep",
+      "shortTitle": "Поиск через grep",
+      "description": "Учимся за долю секунды находить нужную строчку в огромных текстах и логах.",
+      "difficulty": "easy",
+      "mode": "kid",
+      "recommendedTaskType": "predict_output"
+    }
+  ]
+}

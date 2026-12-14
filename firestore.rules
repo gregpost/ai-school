@@ -1,0 +1,579 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        (request.auth.token.email == 'gpostolskiy@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerifiedUser() && request.auth.uid == workspaceId;
+    }
+
+    function hasWorkspaceParent(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid;
+    }
+
+    function hasWorkspaceParentAfter(workspaceId) {
+      return existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidWorkspace(data, workspaceId) {
+      return data.keys().hasAll(['ownerUid', 'seeded', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'ownerEmail', 'seeded', 'activeAccountId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.ownerUid == workspaceId &&
+        (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 254)) &&
+        data.seeded is bool &&
+        (!('activeAccountId' in data) || (data.activeAccountId is string && data.activeAccountId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCourse(data, courseId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'tag', 'mode', 'color', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'name', 'tag', 'mode', 'description', 'color', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == courseId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 64 &&
+        data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 12 &&
+        data.mode in ['pro', 'kid'] &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        data.color in ['cyan', 'amber', 'emerald', 'purple', 'sky'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTopic(data, topicId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'slug', 'title', 'shortTitle', 'subject', 'topic',
+          'mode', 'summary', 'theorySections', 'examples', 'cheatSheet',
+          'isGenerated', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'slug', 'title', 'shortTitle', 'subject', 'topic',
+          'mode', 'summary', 'theorySections', 'examples', 'cheatSheet',
+          'isGenerated', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == topicId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.slug is string && data.slug.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.shortTitle is string && data.shortTitle.size() <= 80 &&
+        isValidId(data.subject) &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 240 &&
+        data.mode in ['pro', 'kid'] &&
+        data.summary is string && data.summary.size() <= 2000 &&
+        data.theorySections is list && data.theorySections.size() <= 30 &&
+        (data.theorySections.size() == 0 || data.theorySections[0] is map) &&
+        data.examples is list && data.examples.size() <= 20 &&
+        (data.examples.size() == 0 || data.examples[0] is map) &&
+        data.cheatSheet is list && data.cheatSheet.size() <= 40 &&
+        (data.cheatSheet.size() == 0 || data.cheatSheet[0] is map) &&
+        data.isGenerated is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, taskId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'subject', 'topic', 'title', 'shortTitle', 'mode',
+          'taskType', 'language', 'prompt', 'codeSnippet', 'starterInput',
+          'difficulty', 'isGenerated', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'lessonId', 'subject', 'topic', 'title', 'shortTitle', 'mode',
+          'taskType', 'language', 'prompt', 'codeSnippet', 'starterInput',
+          'difficulty', 'referenceHint', 'isGenerated', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == taskId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        (!('lessonId' in data) || (data.lessonId is string && data.lessonId.size() <= 128)) &&
+        isValidId(data.subject) &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 240 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.shortTitle is string && data.shortTitle.size() <= 80 &&
+        data.mode in ['pro', 'kid'] &&
+        data.taskType in ['fill_code', 'predict_output'] &&
+        data.language is string && data.language.size() <= 40 &&
+        data.prompt is string && data.prompt.size() <= 4000 &&
+        data.codeSnippet is string && data.codeSnippet.size() <= 16000 &&
+        data.starterInput is string && data.starterInput.size() <= 4000 &&
+        data.difficulty is string && data.difficulty.size() <= 40 &&
+        (!('referenceHint' in data) || (data.referenceHint is string && data.referenceHint.size() <= 2000)) &&
+        data.isGenerated is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccount(data, accountId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'name', 'role', 'assignedSubjectIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'name', 'role', 'assignedSubjectIds', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == accountId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+        data.role in ['admin', 'user'] &&
+        data.assignedSubjectIds is list && data.assignedSubjectIds.size() <= 100 &&
+        (data.assignedSubjectIds.size() == 0 || data.assignedSubjectIds[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccountSecret(data, accountId) {
+      return data.keys().hasAll(['accountId', 'ownerUid', 'passwordHash', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['accountId', 'ownerUid', 'passwordHash', 'createdAt', 'updatedAt']) &&
+        isValidId(data.accountId) &&
+        data.accountId == accountId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.passwordHash is string && data.passwordHash.size() >= 10 && data.passwordHash.size() <= 512 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLessonProgress(data, progId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'accountId', 'lessonId', 'completedCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'accountId', 'lessonId', 'completedCount', 'lastCompletedAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == progId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.accountId) &&
+        isValidId(data.lessonId) &&
+        data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 10000 &&
+        (!('lastCompletedAt' in data) || (data.lastCompletedAt is string && data.lastCompletedAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaskProgress(data, progId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'accountId', 'taskId', 'solved', 'attempts', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'accountId', 'taskId', 'solved', 'attempts', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == progId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.accountId) &&
+        isValidId(data.taskId) &&
+        data.solved is bool &&
+        data.attempts is list && data.attempts.size() <= 30 &&
+        (data.attempts.size() == 0 || data.attempts[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCoursework(data, cwId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'studentId', 'subjectId', 'title', 'description',
+          'language', 'status', 'entryFile', 'files', 'studentNotes',
+          'teacherComment', 'grade', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'studentId', 'subjectId', 'title', 'description',
+          'language', 'status', 'entryFile', 'files', 'studentNotes',
+          'teacherComment', 'grade', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == cwId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        isValidId(data.studentId) &&
+        isValidId(data.subjectId) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() <= 2000 &&
+        data.language is string && data.language.size() >= 1 && data.language.size() <= 32 &&
+        data.status in ['draft', 'in_progress', 'submitted', 'reviewed'] &&
+        data.entryFile is string && data.entryFile.size() >= 1 && data.entryFile.size() <= 80 &&
+        data.files is list && data.files.size() >= 1 && data.files.size() <= 30 &&
+        data.files[0] is map &&
+        data.files[0].keys().hasAll(['id', 'filename', 'language', 'code']) &&
+        data.files[0].keys().hasOnly(['id', 'filename', 'language', 'code']) &&
+        isValidId(data.files[0].id) &&
+        data.files[0].filename is string && data.files[0].filename.size() >= 1 && data.files[0].filename.size() <= 80 &&
+        data.files[0].language is string && data.files[0].language.size() >= 1 && data.files[0].language.size() <= 32 &&
+        data.files[0].code is string && data.files[0].code.size() <= 50000 &&
+        data.studentNotes is string && data.studentNotes.size() <= 4000 &&
+        data.teacherComment is string && data.teacherComment.size() <= 2000 &&
+        data.grade is string && data.grade.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTheme(data, accountId) {
+      return data.keys().hasAll([
+          'accountId', 'ownerUid', 'presetId', 'background', 'surface',
+          'textPrimary', 'textMuted', 'accent', 'success', 'warning',
+          'secondary', 'danger', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'accountId', 'ownerUid', 'presetId', 'background', 'surface',
+          'textPrimary', 'textMuted', 'accent', 'success', 'warning',
+          'secondary', 'danger', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.accountId) &&
+        data.accountId == accountId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.presetId is string && data.presetId.size() >= 1 && data.presetId.size() <= 40 &&
+        isValidHexColor(data.background) &&
+        isValidHexColor(data.surface) &&
+        isValidHexColor(data.textPrimary) &&
+        isValidHexColor(data.textMuted) &&
+        isValidHexColor(data.accent) &&
+        isValidHexColor(data.success) &&
+        isValidHexColor(data.warning) &&
+        isValidHexColor(data.secondary) &&
+        isValidHexColor(data.danger) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSettings(data, settingId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'provider', 'groqModel', 'customBaseUrl',
+          'customModel', 'customDialect', 'responseSpeed', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'provider', 'groqModel', 'customBaseUrl',
+          'customModel', 'customDialect', 'responseSpeed', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == settingId &&
+        isValidId(data.ownerUid) &&
+        data.ownerUid == request.auth.uid &&
+        data.provider in ['gemini', 'groq', 'custom'] &&
+        data.groqModel is string && data.groqModel.size() <= 120 &&
+        data.customBaseUrl is string && data.customBaseUrl.size() <= 300 &&
+        data.customModel is string && data.customModel.size() <= 120 &&
+        data.customDialect in ['openai', 'ollama'] &&
+        data.responseSpeed in ['fast', 'deep'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 4. Admins Marker Collection
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // 5. Workspaces & All Subcollections
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || isAdmin());
+      allow list: if false;
+      allow create: if isValidId(workspaceId) &&
+        isWorkspaceOwner(workspaceId) &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(workspaceId) &&
+        isWorkspaceOwner(workspaceId) &&
+        isValidWorkspace(incoming(), workspaceId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'activeAccountId', 'updatedAt']);
+      allow delete: if false;
+
+      match /courses/{courseId} {
+        allow get: if isValidId(workspaceId) && isValidId(courseId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(courseId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidCourse(incoming(), courseId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(courseId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidCourse(incoming(), courseId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'tag', 'mode', 'description', 'color', 'updatedAt'])
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(courseId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /topics/{topicId} {
+        allow get: if isValidId(workspaceId) && isValidId(topicId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(topicId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTopic(incoming(), topicId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(topicId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTopic(incoming(), topicId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'shortTitle', 'summary', 'theorySections', 'examples',
+              'cheatSheet', 'isGenerated', 'mode', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(topicId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isValidId(workspaceId) && isValidId(taskId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(taskId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTask(incoming(), taskId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(taskId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTask(incoming(), taskId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'shortTitle', 'language', 'prompt', 'codeSnippet',
+              'starterInput', 'difficulty', 'referenceHint', 'isGenerated',
+              'mode', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(taskId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /accounts/{accountId} {
+        allow get: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(accountId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidAccount(incoming(), accountId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(accountId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidAccount(incoming(), accountId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['assignedSubjectIds', 'name', 'updatedAt'])
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /accountSecrets/{accountId} {
+        allow get: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if false;
+        allow create: if isValidId(workspaceId) && isValidId(accountId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidAccountSecret(incoming(), accountId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(accountId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidAccountSecret(incoming(), accountId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().accountId == existing().accountId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /lessonProgress/{progressId} {
+        allow get: if isValidId(workspaceId) && isValidId(progressId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(progressId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidLessonProgress(incoming(), progressId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(progressId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidLessonProgress(incoming(), progressId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().accountId == existing().accountId &&
+          incoming().lessonId == existing().lessonId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['completedCount', 'lastCompletedAt', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(progressId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /taskProgress/{progressId} {
+        allow get: if isValidId(workspaceId) && isValidId(progressId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(progressId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTaskProgress(incoming(), progressId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(progressId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTaskProgress(incoming(), progressId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().accountId == existing().accountId &&
+          incoming().taskId == existing().taskId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['solved', 'attempts', 'updatedAt']);
+        allow delete: if isValidId(workspaceId) && isValidId(progressId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /courseworks/{courseworkId} {
+        allow get: if isValidId(workspaceId) && isValidId(courseworkId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(courseworkId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidCoursework(incoming(), courseworkId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/accounts/$(incoming().studentId)) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(courseworkId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidCoursework(incoming(), courseworkId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().studentId == existing().studentId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              existing().status != 'reviewed' &&
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'subjectId', 'title', 'description', 'language', 'status',
+                  'entryFile', 'files', 'studentNotes', 'updatedAt'
+                ]) ||
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'teacherComment', 'grade', 'updatedAt'
+                ])
+              )
+            )
+          );
+        allow delete: if isValidId(workspaceId) && isValidId(courseworkId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /themes/{accountId} {
+        allow get: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId) && resource.data.ownerUid == request.auth.uid && hasWorkspaceParent(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(accountId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTheme(incoming(), accountId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(accountId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidTheme(incoming(), accountId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().accountId == existing().accountId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'presetId', 'background', 'surface', 'textPrimary', 'textMuted',
+            'accent', 'success', 'warning', 'secondary', 'danger', 'updatedAt'
+          ]);
+        allow delete: if isValidId(workspaceId) && isValidId(accountId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+        allow list: if false;
+        allow create: if isValidId(workspaceId) && isValidId(settingId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidSettings(incoming(), settingId) &&
+          hasWorkspaceParentAfter(workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(settingId) &&
+          isWorkspaceOwner(workspaceId) &&
+          isValidSettings(incoming(), settingId) &&
+          hasWorkspaceParent(workspaceId) &&
+          incoming().id == existing().id &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'provider', 'groqModel', 'customBaseUrl', 'customModel',
+            'customDialect', 'responseSpeed', 'updatedAt'
+          ]);
+        allow delete: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceOwner(workspaceId) && hasWorkspaceParent(workspaceId);
+      }
+    }
+  }
+}

@@ -1,0 +1,741 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Isolated Firestore workspace owned by a verified Google account containing courses, student accounts, coursework projects, themes, and progress.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "activeAccountId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "seeded", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Shared course definition with style (pro/kid) available for assignment to students.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["pro", "kid"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "color": {
+          "type": "string",
+          "enum": ["cyan", "amber", "emerald", "purple", "sky"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "name", "tag", "mode", "color", "createdAt", "updatedAt"]
+    },
+    "TopicLesson": {
+      "title": "TopicLesson",
+      "description": "Shared topic and theory lesson belonging to a course.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "shortTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["pro", "kid"]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "theorySections": {
+          "type": "array"
+        },
+        "examples": {
+          "type": "array"
+        },
+        "cheatSheet": {
+          "type": "array"
+        },
+        "isGenerated": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "slug",
+        "title",
+        "shortTitle",
+        "subject",
+        "topic",
+        "mode",
+        "summary",
+        "theorySections",
+        "examples",
+        "cheatSheet",
+        "isGenerated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PracticeTaskItem": {
+      "title": "PracticeTaskItem",
+      "description": "Shared practice coding task belonging to a course and topic.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "lessonId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "shortTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["pro", "kid"]
+        },
+        "taskType": {
+          "type": "string",
+          "enum": ["fill_code", "predict_output"]
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "codeSnippet": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "starterInput": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "difficulty": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "referenceHint": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "isGenerated": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "subject",
+        "topic",
+        "title",
+        "shortTitle",
+        "mode",
+        "taskType",
+        "language",
+        "prompt",
+        "codeSnippet",
+        "starterInput",
+        "difficulty",
+        "isGenerated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentAccount": {
+      "title": "StudentAccount",
+      "description": "Student or admin profile inside the workspace with assigned course IDs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"]
+        },
+        "assignedSubjectIds": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "name", "role", "assignedSubjectIds", "createdAt", "updatedAt"]
+    },
+    "StudentAccountSecret": {
+      "title": "StudentAccountSecret",
+      "description": "Isolated password verifier hash for a student/admin profile.",
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "passwordHash": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["accountId", "ownerUid", "passwordHash", "createdAt", "updatedAt"]
+    },
+    "LessonProgressItem": {
+      "title": "LessonProgressItem",
+      "description": "Per-student completion counter for a topic lesson.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lessonId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "completedCount": {
+          "type": "integer"
+        },
+        "lastCompletedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "accountId", "lessonId", "completedCount", "createdAt", "updatedAt"]
+    },
+    "TaskProgressItem": {
+      "title": "TaskProgressItem",
+      "description": "Per-student task solution status and recent attempts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "solved": {
+          "type": "boolean"
+        },
+        "attempts": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "accountId", "taskId", "solved", "attempts", "createdAt", "updatedAt"]
+    },
+    "CourseworkProject": {
+      "title": "CourseworkProject",
+      "description": "Student coursework project containing source code files, notes, status, and teacher review feedback.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "in_progress", "submitted", "reviewed"]
+        },
+        "entryFile": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "files": {
+          "type": "array"
+        },
+        "studentNotes": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "teacherComment": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "grade": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "studentId",
+        "subjectId",
+        "title",
+        "description",
+        "language",
+        "status",
+        "entryFile",
+        "files",
+        "studentNotes",
+        "teacherComment",
+        "grade",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserThemeSettings": {
+      "title": "UserThemeSettings",
+      "description": "Custom terminal color theme configuration per student account.",
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "presetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "background": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "surface": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "textPrimary": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "textMuted": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accent": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "success": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "warning": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "secondary": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "danger": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "accountId",
+        "ownerUid",
+        "presetId",
+        "background",
+        "surface",
+        "textPrimary",
+        "textMuted",
+        "accent",
+        "success",
+        "warning",
+        "secondary",
+        "danger",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceConnectionConfig": {
+      "title": "WorkspaceConnectionConfig",
+      "description": "AI provider preferences saved in Firestore without secrets.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["gemini", "groq", "custom"]
+        },
+        "groqModel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customBaseUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "customModel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customDialect": {
+          "type": "string",
+          "enum": ["openai", "ollama"]
+        },
+        "responseSpeed": {
+          "type": "string",
+          "enum": ["fast", "deep"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "provider",
+        "groqModel",
+        "customBaseUrl",
+        "customModel",
+        "customDialect",
+        "responseSpeed",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Root workspace document per verified Google user"
+    },
+    "/workspaces/{workspaceId}/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Courses catalog inside the workspace"
+    },
+    "/workspaces/{workspaceId}/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/TopicLesson" },
+      "description": "Lessons and topics belonging to courses"
+    },
+    "/workspaces/{workspaceId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/PracticeTaskItem" },
+      "description": "Practice coding tasks belonging to courses and topics"
+    },
+    "/workspaces/{workspaceId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/StudentAccount" },
+      "description": "Student and admin profiles inside the workspace"
+    },
+    "/workspaces/{workspaceId}/accountSecrets/{accountId}": {
+      "schema": { "$ref": "#/entities/StudentAccountSecret" },
+      "description": "Isolated password verifier hashes for student/admin profiles"
+    },
+    "/workspaces/{workspaceId}/lessonProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/LessonProgressItem" },
+      "description": "Per-student lesson completion progress"
+    },
+    "/workspaces/{workspaceId}/taskProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/TaskProgressItem" },
+      "description": "Per-student practice task solution status and attempts"
+    },
+    "/workspaces/{workspaceId}/courseworks/{courseworkId}": {
+      "schema": { "$ref": "#/entities/CourseworkProject" },
+      "description": "Per-student coursework projects with source code files"
+    },
+    "/workspaces/{workspaceId}/themes/{accountId}": {
+      "schema": { "$ref": "#/entities/UserThemeSettings" },
+      "description": "Per-student UI appearance color theme"
+    },
+    "/workspaces/{workspaceId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceConnectionConfig" },
+      "description": "Workspace AI connection configuration"
+    }
+  }
+}

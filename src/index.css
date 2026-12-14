@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --ns-bg: #000000;
+  --ns-surface: #070b10;
+  --ns-text: #e2e8f0;
+  --ns-muted: #94a3b8;
+  --ns-accent: #22d3ee;
+  --ns-success: #34d399;
+  --ns-warning: #fbbf24;
+  --ns-secondary: #c084fc;
+  --ns-danger: #fb7185;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--ns-bg);
+    color: var(--ns-text);
+    font-family: var(--font-mono);
+    overflow: hidden;
+  }
+}
+
+/* Dynamic per-user color mapping preserving high-contrast black ink on highlighted buttons */
+.bg-black {
+  background-color: var(--ns-bg) !important;
+}
+
+.bg-\[\#070b10\],
+.bg-\[\#05090e\] {
+  background-color: var(--ns-surface) !important;
+}
+
+.bg-\[\#0c141d\],
+.hover\:bg-\[\#0c141d\]:hover {
+  background-color: color-mix(in srgb, var(--ns-accent) 10%, var(--ns-surface)) !important;
+}
+
+.text-slate-100,
+.text-slate-200 {
+  color: var(--ns-text) !important;
+}
+
+.text-slate-300 {
+  color: color-mix(in srgb, var(--ns-text) 85%, var(--ns-muted)) !important;
+}
+
+.text-slate-400,
+.text-slate-500 {
+  color: var(--ns-muted) !important;
+}
+
+.text-cyan-300,
+.text-cyan-400 {
+  color: var(--ns-accent) !important;
+}
+
+.bg-cyan-400,
+.hover\:bg-cyan-400:hover,
+.hover\:bg-cyan-300:hover {
+  background-color: var(--ns-accent) !important;
+}
+
+.text-emerald-300,
+.text-emerald-400 {
+  color: var(--ns-success) !important;
+}
+
+.bg-emerald-400,
+.hover\:bg-emerald-400:hover,
+.hover\:bg-emerald-300:hover {
+  background-color: var(--ns-success) !important;
+}
+
+.bg-emerald-950\/35,
+.bg-emerald-950\/40 {
+  background-color: color-mix(in srgb, var(--ns-success) 16%, var(--ns-bg)) !important;
+}
+
+.text-amber-300,
+.text-amber-400 {
+  color: var(--ns-warning) !important;
+}
+
+.bg-amber-300,
+.bg-amber-400,
+.hover\:bg-amber-300:hover {
+  background-color: var(--ns-warning) !important;
+}
+
+.text-purple-300,
+.text-purple-400 {
+  color: var(--ns-secondary) !important;
+}
+
+.bg-purple-400,
+.hover\:bg-purple-300:hover,
+.hover\:bg-purple-400:hover {
+  background-color: var(--ns-secondary) !important;
+}
+
+.text-rose-300,
+.text-rose-400,
+.hover\:text-rose-400:hover {
+  color: var(--ns-danger) !important;
+}
+
+.bg-rose-400,
+.hover\:bg-rose-300:hover {
+  background-color: var(--ns-danger) !important;
+}
+
+.caret-cyan-400 {
+  caret-color: var(--ns-accent) !important;
+}
+
+.caret-emerald-400 {
+  caret-color: var(--ns-success) !important;
+}
+
+.caret-purple-400 {
+  caret-color: var(--ns-secondary) !important;
+}
+
+/* Authentic Linux TTY / xterm scrollbar */
+.term-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.term-scroll::-webkit-scrollbar-track {
+  background: var(--ns-bg);
+}
+
+.term-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ns-muted) 45%, var(--ns-bg));
+}
+
+.term-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--ns-muted);
+}
+
+@keyframes tty-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+.tty-cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background-color: var(--ns-accent);
+  animation: tty-blink 1s steps(1, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tty-cursor {
+    animation: none;
+  }
+}

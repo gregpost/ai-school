@@ -1,0 +1,6 @@
+{
+  "name": "NeuroShell — Linux AI Console Trainer",
+  "description": "Интерактивное консольное Linux-приложение на базе нейросети для изучения программирования, генерации уроков, примеров кода и проверки практических задач с подсказками.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
