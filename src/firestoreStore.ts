@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   limit,
   query,
@@ -12,9 +13,12 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type DocumentReference,
+  type DocumentSnapshot,
 } from 'firebase/firestore';
 import { INITIAL_KNOWLEDGE_BASE } from '../server/seedData';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, isClientOfflineError, OperationType } from './firebase';
 import { makeSubjectTag } from './subjects';
 import { createDefaultTheme, isValidHexColor, normalizeThemeSettings } from './themes';
 import type {
@@ -33,6 +37,23 @@ import type {
   TaskAttempt,
   UserThemeSettings,
 } from './types';
+
+async function getDocWithCacheFallback<T = DocumentData>(
+  ref: DocumentReference<T>
+): Promise<DocumentSnapshot<T>> {
+  try {
+    return await getDoc(ref);
+  } catch (err) {
+    if (isClientOfflineError(err)) {
+      try {
+        return await getDocFromCache(ref);
+      } catch {
+        throw err;
+      }
+    }
+    throw err;
+  }
+}
 
 function toIsoString(val: unknown): string {
   if (typeof val === 'string' && val) return val;
@@ -145,7 +166,7 @@ export async function ensureWorkspaceDoc(uid: string, email?: string | null): Pr
   const wsPath = `workspaces/${uid}`;
   try {
     const wsRef = doc(db, 'workspaces', uid);
-    const snap = await getDoc(wsRef);
+    const snap = await getDocWithCacheFallback(wsRef);
     if (snap.exists()) {
       const data = snap.data();
       return {
@@ -898,6 +919,230 @@ export async function deleteTaskFromFirestore(uid: string, taskId: string): Prom
   }
 }
 
+export async function replaceCatalogDiffInFirestore(
+  uid: string,
+  desiredCatalog: KnowledgeBase,
+  currentRemoteCatalog: KnowledgeBase,
+  opts?: {
+    email?: string | null;
+    desiredAccounts?: AccountProfile[];
+    remoteAccounts?: AccountProfile[];
+  }
+): Promise<{ catalog: KnowledgeBase; accounts: AccountProfile[] }> {
+  const basePath = `workspaces/${uid}`;
+  try {
+    const wsState = await ensureWorkspaceDoc(uid, opts?.email);
+
+    type BatchAction = (batch: ReturnType<typeof writeBatch>) => void;
+    const preActions: BatchAction[] = [];
+    const actions: BatchAction[] = [];
+
+    if (!wsState.seeded) {
+      actions.push((batch) =>
+        batch.update(doc(db, 'workspaces', uid), {
+          seeded: true,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    const remoteCourseMap = new Map(currentRemoteCatalog.subjects.map((s) => [s.id, s]));
+    const desiredCourseMap = new Map<string, SubjectDefinition>();
+    for (const s of desiredCatalog.subjects) {
+      const safeId = sanitizeId(s.id, 'subj');
+      desiredCourseMap.set(safeId, { ...s, id: safeId });
+    }
+
+    for (const [id] of remoteCourseMap) {
+      if (!desiredCourseMap.has(id)) {
+        actions.push((batch) => batch.delete(doc(db, 'workspaces', uid, 'courses', id)));
+      }
+    }
+    for (const [id, subj] of desiredCourseMap) {
+      const existing = remoteCourseMap.get(id);
+      const payload = buildCourseDocPayload(uid, subj);
+      if (!existing) {
+        actions.push((batch) => batch.set(doc(db, 'workspaces', uid, 'courses', id), payload));
+      } else if (
+        existing.name !== payload.name ||
+        existing.tag !== payload.tag ||
+        existing.mode !== payload.mode ||
+        (existing.description || '') !== (payload.description || '') ||
+        existing.color !== payload.color
+      ) {
+        actions.push((batch) =>
+          batch.update(doc(db, 'workspaces', uid, 'courses', id), {
+            name: payload.name,
+            tag: payload.tag,
+            mode: payload.mode,
+            description: payload.description || '',
+            color: payload.color,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    const remoteLessonMap = new Map(currentRemoteCatalog.lessons.map((l) => [l.id, l]));
+    const desiredLessonMap = new Map<string, Lesson>();
+    for (const l of desiredCatalog.lessons) {
+      const safeId = sanitizeId(l.id, makeSafeId('lesson'));
+      desiredLessonMap.set(safeId, { ...l, id: safeId });
+    }
+
+    for (const [id] of remoteLessonMap) {
+      if (!desiredLessonMap.has(id)) {
+        actions.push((batch) => batch.delete(doc(db, 'workspaces', uid, 'topics', id)));
+      }
+    }
+    for (const [id, lesson] of desiredLessonMap) {
+      const existing = remoteLessonMap.get(id);
+      const payload = buildTopicDocPayload(uid, lesson);
+      if (!existing) {
+        actions.push((batch) => batch.set(doc(db, 'workspaces', uid, 'topics', id), payload));
+      } else {
+        const immutableChanged =
+          existing.subject !== payload.subject ||
+          existing.topic !== payload.topic ||
+          existing.slug !== payload.slug;
+        if (immutableChanged) {
+          preActions.push((batch) => batch.delete(doc(db, 'workspaces', uid, 'topics', id)));
+          actions.push((batch) => batch.set(doc(db, 'workspaces', uid, 'topics', id), payload));
+        } else {
+          const contentChanged =
+            existing.title !== payload.title ||
+            (existing.shortTitle || '') !== payload.shortTitle ||
+            (existing.summary || '') !== payload.summary ||
+            existing.mode !== payload.mode ||
+            (existing.isGenerated !== false) !== payload.isGenerated ||
+            JSON.stringify(existing.theorySections || []) !== JSON.stringify(payload.theorySections) ||
+            JSON.stringify(existing.examples || []) !== JSON.stringify(payload.examples) ||
+            JSON.stringify(existing.cheatSheet || []) !== JSON.stringify(payload.cheatSheet);
+          if (contentChanged) {
+            actions.push((batch) =>
+              batch.update(doc(db, 'workspaces', uid, 'topics', id), {
+                title: payload.title,
+                shortTitle: payload.shortTitle,
+                summary: payload.summary,
+                theorySections: payload.theorySections,
+                examples: payload.examples,
+                cheatSheet: payload.cheatSheet,
+                isGenerated: payload.isGenerated,
+                mode: payload.mode,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+        }
+      }
+    }
+
+    const remoteTaskMap = new Map(currentRemoteCatalog.tasks.map((t) => [t.id, t]));
+    const desiredTaskMap = new Map<string, PracticeTask>();
+    for (const t of desiredCatalog.tasks) {
+      const safeId = sanitizeId(t.id, makeSafeId('task'));
+      desiredTaskMap.set(safeId, { ...t, id: safeId });
+    }
+
+    for (const [id] of remoteTaskMap) {
+      if (!desiredTaskMap.has(id)) {
+        actions.push((batch) => batch.delete(doc(db, 'workspaces', uid, 'tasks', id)));
+      }
+    }
+    for (const [id, task] of desiredTaskMap) {
+      const existing = remoteTaskMap.get(id);
+      const payload = buildTaskDocPayload(uid, task);
+      if (!existing) {
+        actions.push((batch) => batch.set(doc(db, 'workspaces', uid, 'tasks', id), payload));
+      } else {
+        const immutableChanged =
+          existing.subject !== payload.subject ||
+          existing.topic !== payload.topic ||
+          (existing.lessonId || '') !== (payload.lessonId || '') ||
+          existing.taskType !== payload.taskType;
+        if (immutableChanged) {
+          preActions.push((batch) => batch.delete(doc(db, 'workspaces', uid, 'tasks', id)));
+          actions.push((batch) => batch.set(doc(db, 'workspaces', uid, 'tasks', id), payload));
+        } else {
+          const contentChanged =
+            existing.title !== payload.title ||
+            (existing.shortTitle || '') !== payload.shortTitle ||
+            existing.mode !== payload.mode ||
+            existing.language !== payload.language ||
+            existing.prompt !== payload.prompt ||
+            existing.codeSnippet !== payload.codeSnippet ||
+            existing.starterInput !== payload.starterInput ||
+            existing.difficulty !== payload.difficulty ||
+            (existing.referenceHint || '') !== (payload.referenceHint || '') ||
+            (existing.isGenerated !== false) !== payload.isGenerated;
+          if (contentChanged) {
+            actions.push((batch) =>
+              batch.update(doc(db, 'workspaces', uid, 'tasks', id), {
+                title: payload.title,
+                shortTitle: payload.shortTitle,
+                language: payload.language,
+                prompt: payload.prompt,
+                codeSnippet: payload.codeSnippet,
+                starterInput: payload.starterInput,
+                difficulty: payload.difficulty,
+                referenceHint: payload.referenceHint || '',
+                isGenerated: payload.isGenerated,
+                mode: payload.mode,
+                updatedAt: serverTimestamp(),
+              })
+            );
+          }
+        }
+      }
+    }
+
+    // Sync assignedSubjectIds for remote accounts if desiredAccounts provided
+    if (opts?.desiredAccounts && opts?.remoteAccounts) {
+      const validIds = new Set(desiredCourseMap.keys());
+      const desiredAccMap = new Map(opts.desiredAccounts.map((a) => [a.id, a]));
+      for (const remoteAcc of opts.remoteAccounts) {
+        const localAcc = desiredAccMap.get(remoteAcc.id);
+        if (!localAcc || !Array.isArray(localAcc.assignedSubjectIds)) continue;
+        const nextIds = Array.from(new Set(localAcc.assignedSubjectIds))
+          .filter((id) => validIds.has(id))
+          .slice(0, 100);
+        const prevIds = Array.isArray(remoteAcc.assignedSubjectIds) ? remoteAcc.assignedSubjectIds : [];
+        if (JSON.stringify(prevIds) !== JSON.stringify(nextIds)) {
+          actions.push((batch) =>
+            batch.update(doc(db, 'workspaces', uid, 'accounts', remoteAcc.id), {
+              assignedSubjectIds: nextIds,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+      }
+    }
+
+    const runChunked = async (list: BatchAction[]) => {
+      const CHUNK = 350;
+      for (let i = 0; i < list.length; i += CHUNK) {
+        const batch = writeBatch(db);
+        for (const fn of list.slice(i, i + CHUNK)) {
+          fn(batch);
+        }
+        await batch.commit();
+      }
+    };
+
+    if (preActions.length > 0) await runChunked(preActions);
+    if (actions.length > 0) await runChunked(actions);
+
+    const [catalog, accounts] = await Promise.all([
+      loadCatalogFromFirestore(uid),
+      loadAccountsFromFirestore(uid),
+    ]);
+    return { catalog, accounts };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, basePath);
+  }
+}
+
+
 // ==================== PROGRESS ====================
 export async function saveLessonProgressInFirestore(
   uid: string,
@@ -1165,7 +1410,7 @@ export async function loadThemeForAccountFromFirestore(
 ): Promise<UserThemeSettings> {
   const path = `workspaces/${uid}/themes/${accountId}`;
   try {
-    const snap = await getDoc(doc(db, 'workspaces', uid, 'themes', accountId));
+    const snap = await getDocWithCacheFallback(doc(db, 'workspaces', uid, 'themes', accountId));
     if (!snap.exists()) {
       return createDefaultTheme(accountId);
     }
@@ -1175,6 +1420,9 @@ export async function loadThemeForAccountFromFirestore(
       updatedAt: toIsoString(data.updatedAt),
     });
   } catch (err) {
+    if (isClientOfflineError(err)) {
+      return createDefaultTheme(accountId);
+    }
     handleFirestoreError(err, OperationType.GET, path);
   }
 }
@@ -1187,7 +1435,7 @@ export async function saveThemeForAccountInFirestore(
   const path = `workspaces/${uid}/themes/${safeId}`;
   try {
     const ref = doc(db, 'workspaces', uid, 'themes', safeId);
-    const snap = await getDoc(ref);
+    const snap = await getDocWithCacheFallback(ref);
     const clean = normalizeThemeSettings(safeId, theme);
     const validateHex = (v: string, d: string) => (isValidHexColor(v) ? v : d);
     const def = createDefaultTheme(safeId);
@@ -1232,7 +1480,7 @@ export async function saveThemeForAccountInFirestore(
 export async function loadConnectionFromFirestore(uid: string): Promise<ConnectionSettings | null> {
   const path = `workspaces/${uid}/settings/connection`;
   try {
-    const snap = await getDoc(doc(db, 'workspaces', uid, 'settings', 'connection'));
+    const snap = await getDocWithCacheFallback(doc(db, 'workspaces', uid, 'settings', 'connection'));
     if (!snap.exists()) return null;
     const data = snap.data();
     return {
@@ -1244,6 +1492,9 @@ export async function loadConnectionFromFirestore(uid: string): Promise<Connecti
       responseSpeed: data.responseSpeed === 'deep' ? 'deep' : 'fast',
     };
   } catch (err) {
+    if (isClientOfflineError(err)) {
+      return null;
+    }
     handleFirestoreError(err, OperationType.GET, path);
   }
 }
@@ -1255,7 +1506,7 @@ export async function saveConnectionInFirestore(
   const path = `workspaces/${uid}/settings/connection`;
   try {
     const ref = doc(db, 'workspaces', uid, 'settings', 'connection');
-    const snap = await getDoc(ref);
+    const snap = await getDocWithCacheFallback(ref);
     const fields = {
       provider: conn.provider,
       groqModel: clampStr(conn.groqModel, 120),

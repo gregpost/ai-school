@@ -68,6 +68,11 @@ export interface ConnectionSettings {
   responseSpeed: ResponseSpeed;
 }
 
+export interface ConnectionUpdatePayload extends ConnectionSettings {
+  groqApiKey?: string;
+  clearGroqApiKey?: boolean;
+}
+
 export interface ProviderInfo {
   id: ProviderId;
   label: string;
@@ -75,6 +80,8 @@ export interface ProviderInfo {
   configured: boolean;
   activeByDefault: boolean;
   requiresServerEnv?: string;
+  keySource?: 'runtime' | 'none';
+  maskedKey?: string;
 }
 
 export interface CodeExample {
@@ -201,6 +208,7 @@ export interface CourseworkProject {
 }
 
 export type ThemePresetId =
+  | 'minimal-light'
   | 'tty-classic'
   | 'matrix-green'
   | 'amber-crt'
@@ -221,5 +229,48 @@ export interface UserThemeSettings {
   secondary: string;
   danger: string;
   updatedAt?: string;
+}
+
+export interface OfflineLessonProgressEntry {
+  accountId: string;
+  lessonId: string;
+  completedCount: number;
+  lastCompletedAt?: string;
+}
+
+export interface OfflineTaskProgressEntry {
+  accountId: string;
+  taskId: string;
+  solved: boolean;
+  attempts: TaskAttempt[];
+}
+
+export interface OfflineSyncBundle {
+  version: 1;
+  exportedAt: string;
+  source: 'web' | 'android-pwa' | 'cli' | 'server';
+  workspaceUid?: string;
+  catalog: KnowledgeBase;
+  lessonProgress?: OfflineLessonProgressEntry[];
+  taskProgress?: OfflineTaskProgressEntry[];
+  courseworks?: CourseworkProject[];
+  themes?: UserThemeSettings[];
+}
+
+export interface CourseMergeResult {
+  canMerge: boolean;
+  reason?: string;
+  summary?: string;
+  conflicts?: string[];
+  mergedCatalog?: KnowledgeBase;
+}
+
+export interface CourseConflictState {
+  reason: string;
+  conflicts: string[];
+  localCatalog: KnowledgeBase;
+  remoteCatalog: KnowledgeBase;
+  remoteAccounts: AccountProfile[];
+  remoteRevision: string;
 }
 

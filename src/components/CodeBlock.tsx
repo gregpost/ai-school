@@ -55,7 +55,7 @@ export function CodeBlock({
 
   return (
     <div className="font-mono text-xs sm:text-[13px] leading-relaxed select-text">
-      <div className="flex items-center text-amber-300 select-none overflow-hidden whitespace-nowrap leading-none py-0.5">
+      <div className="flex items-center text-amber-300 select-text overflow-hidden whitespace-nowrap leading-none py-0.5">
         <span className="shrink-0">+-- </span>
         <span className="text-slate-100 font-bold truncate">
           {filename || `snippet.${language}`}
@@ -74,15 +74,15 @@ export function CodeBlock({
         <span className="shrink-0">-+</span>
       </div>
 
-      <div className="overflow-x-auto term-scroll bg-black py-1">
+      <div className="overflow-x-auto term-scroll bg-[#070b10] py-1">
         <table className="w-full border-collapse">
           <tbody>
             {lines.map((line, idx) => (
               <tr key={idx} className="hover:bg-[#0d1117]">
-                <td className="select-none pr-2 text-right text-slate-600 tabular-nums w-12 align-top whitespace-nowrap">
+                <td className="select-text pr-2 text-right text-slate-500 tabular-nums w-12 align-top whitespace-nowrap">
                   <span className="text-amber-400/50 mr-1">|</span>
                   {idx + 1}
-                  <span className="text-slate-700 ml-1">|</span>
+                  <span className="text-slate-600 ml-1">|</span>
                 </td>
                 <td className="whitespace-pre font-mono align-top pr-2">
                   {renderHighlightedLine(line, highlightTodo)}
@@ -93,7 +93,7 @@ export function CodeBlock({
         </table>
       </div>
 
-      <div className="flex items-center text-amber-400/70 select-none overflow-hidden whitespace-nowrap leading-none py-0.5">
+      <div className="flex items-center text-amber-400/70 select-text overflow-hidden whitespace-nowrap leading-none py-0.5">
         <span className="shrink-0">+</span>
         <span className="flex-1 overflow-hidden">{'-'.repeat(140)}</span>
         <span className="shrink-0">+</span>

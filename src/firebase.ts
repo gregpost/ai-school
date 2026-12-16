@@ -9,12 +9,33 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createPersistentDb(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createPersistentDb();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -45,6 +66,14 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isClientOfflineError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === 'unavailable') return true;
+  const msg = error instanceof Error ? error.message : String(error);
+  return /client is offline|failed to get document because the client is offline|internet_disconnected/i.test(msg);
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -67,11 +96,16 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (!isClientOfflineError(error)) {
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+  }
   throw new Error(JSON.stringify(errInfo));
 }
 
 export async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -79,10 +113,6 @@ export async function testConnection(): Promise<void> {
       console.error('Please check your Firebase configuration.');
     }
   }
-}
-
-if (typeof window !== 'undefined') {
-  void testConnection();
 }
 
 export async function signInWithGoogle() {

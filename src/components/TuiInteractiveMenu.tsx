@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { getSubjectModeLabel, getSubjectName, getSubjectTag } from '../subjects';
+import { useIsNavFocused } from '../hooks/useConsoleNav';
+import { getSubjectName } from '../subjects';
 import {
   getLessonProgress,
   getSortedTopicsWithProgress,
   getSubjectProgressPercent,
   getTaskProgress,
   getTasksForLesson,
-  isLessonGenerated,
-  isTaskGenerated,
 } from '../treeCatalog';
 import type {
   AccountProfile,
@@ -40,18 +39,10 @@ interface TuiInteractiveMenuProps {
   currentAccount: AccountProfile | null;
   isBusy: boolean;
   subScreen: TuiSubScreen;
-  selectedIndex: number;
   redrawTick: number;
-  activeZone?: TuiFocusZone;
-  builderNavIndex?: number;
-  onBuilderNavIndexChange?: (index: number) => void;
-  onBuilderNavCountChange?: (count: number) => void;
-  onBuilderBoundaryExit?: (dir: 'up' | 'down' | 'left' | 'right') => void;
-  onActivateBuilderZone?: () => void;
   activeDraftKind?: DraftKind | null;
   onChangeActiveDraftKind?: (kind: DraftKind | null) => void;
   onChangeSubScreen: (sub: TuiSubScreen) => void;
-  onChangeSelectedIndex: (idx: number) => void;
   onSelectSubject: (subjectId: SubjectId) => void;
   onSelectTopic: (lesson: Lesson) => void;
   onOpenTheory: (lesson: Lesson) => void;
@@ -90,8 +81,9 @@ interface TuiInteractiveMenuProps {
 }
 
 function ConsoleMenuRow({
+  navId,
   index,
-  active,
+  autoFocusNav = false,
   compact = false,
   label,
   shortLabel,
@@ -108,8 +100,9 @@ function ConsoleMenuRow({
   removeDisabled,
   removeTitle,
 }: {
+  navId: string;
   index: number;
-  active: boolean;
+  autoFocusNav?: boolean;
   compact?: boolean;
   label: string;
   shortLabel?: string;
@@ -126,6 +119,7 @@ function ConsoleMenuRow({
   removeDisabled?: boolean;
   removeTitle?: string;
 }) {
+  const active = useIsNavFocused(navId);
   const rowBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -140,10 +134,12 @@ function ConsoleMenuRow({
       onMouseLeave={onMouseLeave}
       className="flex items-stretch bg-black"
     >
-      <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
       <button
         ref={rowBtnRef}
         type="button"
+        data-nav-id={navId}
+        data-nav-autofocus={autoFocusNav ? 'true' : undefined}
+        data-tui-row-index={index}
         disabled={disabled}
         onClick={onClick}
         className={`flex-1 min-w-0 text-left font-mono text-xs sm:text-[13px] ${
@@ -156,7 +152,7 @@ function ConsoleMenuRow({
       >
         <span className="flex items-center gap-2 min-w-0 flex-1">
           {!compact && (
-            <span className="hidden sm:inline-block shrink-0 select-none w-[2ch]">
+            <span className="hidden sm:inline-block shrink-0 select-text w-[2ch]">
               {active ? '>>' : '  '}
             </span>
           )}
@@ -168,7 +164,7 @@ function ConsoleMenuRow({
           {extraTag && (
             <span
               className={`text-[11px] whitespace-nowrap ${
-                active ? 'text-black/80' : 'text-slate-500'
+                active ? 'opacity-90' : 'text-slate-500'
               }`}
             >
               [{extraTag}]
@@ -177,14 +173,14 @@ function ConsoleMenuRow({
           {meta && (
             <span
               className={`text-[11px] whitespace-nowrap tabular-nums ${
-                active ? 'text-black font-bold' : metaClassName || 'text-slate-400'
+                active ? 'font-bold' : metaClassName || 'text-slate-400'
               }`}
             >
               [{meta}]
             </span>
           )}
           {!compact && (
-            <span className="hidden sm:inline-block select-none w-[2ch] text-right">
+            <span className="hidden sm:inline-block select-text w-[2ch] text-right">
               {active ? '<<' : '  '}
             </span>
           )}
@@ -196,16 +192,11 @@ function ConsoleMenuRow({
           disabled={removeDisabled}
           title={removeTitle || 'Удалить (Delete)'}
           onClick={onRemove}
-          className={`px-1.5 text-xs font-mono shrink-0 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer ${
-            active
-              ? 'bg-cyan-400 text-black hover:bg-rose-400'
-              : 'bg-black text-slate-500 hover:text-rose-400'
-          }`}
+          className="px-1.5 text-xs font-mono shrink-0 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer bg-black text-slate-500 hover:text-rose-400"
         >
           [x]
         </button>
       )}
-      <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
     </div>
   );
 }
@@ -217,18 +208,10 @@ export function TuiInteractiveMenu({
   currentAccount,
   isBusy,
   subScreen,
-  selectedIndex,
   redrawTick,
-  activeZone = 'list',
-  builderNavIndex = 0,
-  onBuilderNavIndexChange,
-  onBuilderNavCountChange,
-  onBuilderBoundaryExit,
-  onActivateBuilderZone,
   activeDraftKind,
   onChangeActiveDraftKind,
   onChangeSubScreen,
-  onChangeSelectedIndex,
   onSelectSubject,
   onSelectTopic,
   onOpenTheory,
@@ -257,14 +240,11 @@ export function TuiInteractiveMenu({
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const compactMeasureRef = useRef<HTMLSpanElement>(null);
-  const addBtnRef = useRef<HTMLButtonElement>(null);
   const isCompactWidth = useIsNarrowByChars(menuContainerRef, compactMeasureRef);
 
-  useEffect(() => {
-    if (activeZone === 'builder' && !currentDraftKind) {
-      addBtnRef.current?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [activeZone, currentDraftKind, redrawTick]);
+  const addSubjectFocused = useIsNavFocused('tui-add-subject');
+  const addTopicFocused = useIsNavFocused('tui-add-topic');
+  const addTaskFocused = useIsNavFocused('tui-add-task');
 
   const isAdmin = currentAccount?.role === 'admin';
   const subjects = kb.subjects || [];
@@ -272,8 +252,6 @@ export function TuiInteractiveMenu({
     subjects.find((s) => s.id === selectedSubjectId) || subjects[0];
   const activeSubjectId = activeSubjectDef?.id || selectedSubjectId;
   const activeSubjectName = getSubjectName(activeSubjectId, subjects);
-  const activeSubjectTag = getSubjectTag(activeSubjectId, subjects);
-  const activeSubjectModeLabel = getSubjectModeLabel(activeSubjectDef?.mode);
 
   const sortedTopics = activeSubjectDef
     ? getSortedTopicsWithProgress(kb.lessons, kb.tasks, activeSubjectId)
@@ -308,31 +286,11 @@ export function TuiInteractiveMenu({
 
       {subScreen === 'subjects_menu' && (
         <div className="space-y-3">
-          {onOpenAccounts && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  onHoverDeleteTarget?.(null);
-                  onOpenAccounts();
-                }}
-                className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1 cursor-pointer"
-              >
-                &lt;- Сменить учётную запись
-              </button>
-              {currentAccount && (
-                <span className="text-emerald-400 font-bold">
-                  [{currentAccount.name}]
-                </span>
-              )}
-            </div>
-          )}
-
           {subjects.length === 0 ? (
             <div>
               <AsciiBoxTop title="Выбор курса обучения" tone="slate" variant="single" />
-              <div className="px-2 py-2 text-slate-400">
-                | {isAdmin
+              <div className="py-2 text-slate-400">
+                {isAdmin
                   ? 'Вам пока не назначен ни один курс. Нажмите [+ Добавить предметы] или откройте [Доработка курсов] внизу.'
                   : 'Администратор ещё не назначил вам курсы. Обратитесь к администратору.'}
               </div>
@@ -353,18 +311,17 @@ export function TuiInteractiveMenu({
                 return (
                   <ConsoleMenuRow
                     key={subj.id}
+                    navId={`tui-subject-${subj.id}`}
                     index={idx}
-                    active={activeZone === 'list' && selectedIndex === idx}
+                    autoFocusNav={idx === 0}
                     compact={isCompactWidth}
                     prefix={`[${subj.tag}]`}
                     label={subj.name}
                     shortLabel={subj.name}
-                    extraTag={getSubjectModeLabel(subj.mode)}
                     meta={`${subjPercent}%`}
                     metaClassName={metaColor}
                     onClick={() => {
                       onHoverDeleteTarget?.(null);
-                      onChangeSelectedIndex(idx);
                       setCurrentDraftKind(null);
                       onSelectSubject(subj.id);
                     }}
@@ -387,35 +344,25 @@ export function TuiInteractiveMenu({
             !showAddSubjects ? (
               <div>
                 <button
-                  ref={addBtnRef}
                   type="button"
-                  onClick={() => {
-                    onActivateBuilderZone?.();
-                    setCurrentDraftKind('subject');
-                  }}
+                  data-nav-id="tui-add-subject"
+                  data-nav-autofocus={subjects.length === 0 ? 'true' : undefined}
+                  onClick={() => setCurrentDraftKind('subject')}
                   className={`font-bold px-2 py-1 cursor-pointer ${
-                    activeZone === 'builder'
+                    addSubjectFocused
                       ? 'bg-cyan-400 text-black'
                       : 'bg-purple-400 text-black hover:bg-purple-300'
                   }`}
                 >
-                  {activeZone === 'builder' ? '>> ' : ''}
+                  {addSubjectFocused ? '>> ' : ''}
                   [ + Добавить предметы ]
-                  {activeZone === 'builder' ? ' <<' : ''}
+                  {addSubjectFocused ? ' <<' : ''}
                 </button>
               </div>
             ) : (
               <CourseDraftBuilder
                 kind="subject"
                 contextTitle="Общий каталог курсов"
-                isZoneActive={activeZone === 'builder'}
-                activeNavIndex={builderNavIndex}
-                onNavIndexChange={(idx) => {
-                  onActivateBuilderZone?.();
-                  onBuilderNavIndexChange?.(idx);
-                }}
-                onNavCountChange={onBuilderNavCountChange}
-                onBoundaryExit={onBuilderBoundaryExit}
                 onPropose={(opts) =>
                   onProposeSubjects({
                     ...opts,
@@ -441,7 +388,6 @@ export function TuiInteractiveMenu({
               onClick={() => {
                 onHoverDeleteTarget?.(null);
                 setCurrentDraftKind(null);
-                onChangeSelectedIndex(0);
                 onChangeSubScreen('subjects_menu');
               }}
               className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1 cursor-pointer"
@@ -449,23 +395,23 @@ export function TuiInteractiveMenu({
               &lt;- К выбору предмета
             </button>
             <span className="text-cyan-300 font-bold">
-              [{activeSubjectTag} | {activeSubjectModeLabel}] {activeSubjectName}
+              {activeSubjectName}
             </span>
           </div>
 
           {!activeSubjectDef ? (
             <div>
               <AsciiBoxTop title="Курс не выбран" tone="slate" variant="single" />
-              <div className="px-2 py-2 text-slate-400">
-                | Для вашего профиля ещё не назначены курсы. Обратитесь к администратору.
+              <div className="py-2 text-slate-400">
+                Для вашего профиля ещё не назначены курсы. Обратитесь к администратору.
               </div>
               <AsciiBoxBottom tone="slate" variant="single" />
             </div>
           ) : sortedTopics.length === 0 ? (
             <div>
               <AsciiBoxTop title={`Темы | ${activeSubjectName}`} tone="slate" variant="single" />
-              <div className="px-2 py-2 text-slate-400">
-                | {isAdmin
+              <div className="py-2 text-slate-400">
+                {isAdmin
                   ? `В курсе "${activeSubjectName}" пока нет тем. Нажмите [+ Добавить новые темы], чтобы подобрать список тем.`
                   : `В курсе "${activeSubjectName}" пока нет тем. Обратитесь к администратору для добавления тем.`}
               </div>
@@ -477,19 +423,18 @@ export function TuiInteractiveMenu({
               {sortedTopics.map(({ lesson, progress }, idx) => (
                 <ConsoleMenuRow
                   key={lesson.id}
+                  navId={`tui-topic-${lesson.id}`}
                   index={idx}
-                  active={activeZone === 'list' && selectedIndex === idx}
+                  autoFocusNav={idx === 0}
                   compact={isCompactWidth}
                   label={lesson.title}
                   shortLabel={lesson.shortTitle}
-                  extraTag={!progress.generated ? 'план' : undefined}
                   meta={progress.label}
                   metaClassName={progress.badgeColorClass}
                   rowTintClass={progress.rowTintClass}
                   onClick={() => {
                     onHoverDeleteTarget?.(null);
                     setCurrentDraftKind(null);
-                    onChangeSelectedIndex(idx);
                     onSelectTopic(lesson);
                   }}
                   onMouseEnter={
@@ -510,35 +455,25 @@ export function TuiInteractiveMenu({
             !showAddTopics ? (
               <div>
                 <button
-                  ref={addBtnRef}
                   type="button"
-                  onClick={() => {
-                    onActivateBuilderZone?.();
-                    setCurrentDraftKind('topic');
-                  }}
+                  data-nav-id="tui-add-topic"
+                  data-nav-autofocus={sortedTopics.length === 0 ? 'true' : undefined}
+                  onClick={() => setCurrentDraftKind('topic')}
                   className={`font-bold px-2 py-1 cursor-pointer ${
-                    activeZone === 'builder'
+                    addTopicFocused
                       ? 'bg-cyan-400 text-black'
                       : 'bg-purple-400 text-black hover:bg-purple-300'
                   }`}
                 >
-                  {activeZone === 'builder' ? '>> ' : ''}
+                  {addTopicFocused ? '>> ' : ''}
                   [ + Добавить новые темы ]
-                  {activeZone === 'builder' ? ' <<' : ''}
+                  {addTopicFocused ? ' <<' : ''}
                 </button>
               </div>
             ) : (
               <CourseDraftBuilder
                 kind="topic"
                 contextTitle={activeSubjectName}
-                isZoneActive={activeZone === 'builder'}
-                activeNavIndex={builderNavIndex}
-                onNavIndexChange={(idx) => {
-                  onActivateBuilderZone?.();
-                  onBuilderNavIndexChange?.(idx);
-                }}
-                onNavCountChange={onBuilderNavCountChange}
-                onBoundaryExit={onBuilderBoundaryExit}
                 onPropose={(opts) =>
                   onProposeTopics({
                     subjectId: activeSubjectId,
@@ -565,7 +500,6 @@ export function TuiInteractiveMenu({
               onClick={() => {
                 onHoverDeleteTarget?.(null);
                 setCurrentDraftKind(null);
-                onChangeSelectedIndex(0);
                 onChangeSubScreen('topics_menu');
               }}
               className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1 cursor-pointer"
@@ -573,7 +507,7 @@ export function TuiInteractiveMenu({
               &lt;- К выбору темы
             </button>
             <span className="text-cyan-300 font-bold truncate">
-              [{activeSubjectTag} | {activeSubjectModeLabel}] {activeTopicLesson.title}
+              {activeTopicLesson.title}
             </span>
           </div>
 
@@ -581,22 +515,20 @@ export function TuiInteractiveMenu({
             <AsciiBoxTop title={`Тема | ${activeTopicLesson.shortTitle}`} tone="cyan" variant="single" />
             {(() => {
               const lessonProg = getLessonProgress(activeTopicLesson);
-              const lessonReady = isLessonGenerated(activeTopicLesson);
               return (
                 <ConsoleMenuRow
+                  navId={`tui-theory-${activeTopicLesson.id}`}
                   index={0}
-                  active={activeZone === 'list' && selectedIndex === 0}
+                  autoFocusNav={true}
                   compact={isCompactWidth}
                   prefix="[ТЕОРИЯ]"
                   label="Теория"
                   shortLabel="Теория"
-                  extraTag={!lessonReady ? 'план' : undefined}
                   meta={lessonProg.shortLabel}
                   metaClassName={lessonProg.badgeColorClass}
                   rowTintClass={lessonProg.rowTintClass}
                   onClick={() => {
                     onHoverDeleteTarget?.(null);
-                    onChangeSelectedIndex(0);
                     onOpenTheory(activeTopicLesson);
                   }}
                 />
@@ -605,23 +537,20 @@ export function TuiInteractiveMenu({
 
             {activeTopicTasks.map((task, tIdx) => {
               const tp = getTaskProgress(task);
-              const taskReady = isTaskGenerated(task);
               return (
                 <ConsoleMenuRow
                   key={task.id}
+                  navId={`tui-task-${task.id}`}
                   index={tIdx + 1}
-                  active={activeZone === 'list' && selectedIndex === tIdx + 1}
                   compact={isCompactWidth}
                   prefix="[ЗАДАЧА]"
                   label={task.title}
                   shortLabel={task.shortTitle}
-                  extraTag={!taskReady ? 'план' : undefined}
                   meta={tp.shortLabel}
                   metaClassName={tp.badgeColorClass}
                   rowTintClass={tp.rowTintClass}
                   onClick={() => {
                     onHoverDeleteTarget?.(null);
-                    onChangeSelectedIndex(tIdx + 1);
                     onOpenTask(task);
                   }}
                   onMouseEnter={
@@ -642,35 +571,24 @@ export function TuiInteractiveMenu({
             !showAddTasks ? (
               <div>
                 <button
-                  ref={addBtnRef}
                   type="button"
-                  onClick={() => {
-                    onActivateBuilderZone?.();
-                    setCurrentDraftKind('task');
-                  }}
+                  data-nav-id="tui-add-task"
+                  onClick={() => setCurrentDraftKind('task')}
                   className={`font-bold px-2 py-1 cursor-pointer ${
-                    activeZone === 'builder'
+                    addTaskFocused
                       ? 'bg-cyan-400 text-black'
                       : 'bg-purple-400 text-black hover:bg-purple-300'
                   }`}
                 >
-                  {activeZone === 'builder' ? '>> ' : ''}
+                  {addTaskFocused ? '>> ' : ''}
                   [ + Добавить ]
-                  {activeZone === 'builder' ? ' <<' : ''}
+                  {addTaskFocused ? ' <<' : ''}
                 </button>
               </div>
             ) : (
               <CourseDraftBuilder
                 kind="task"
                 contextTitle={activeTopicLesson.title}
-                isZoneActive={activeZone === 'builder'}
-                activeNavIndex={builderNavIndex}
-                onNavIndexChange={(idx) => {
-                  onActivateBuilderZone?.();
-                  onBuilderNavIndexChange?.(idx);
-                }}
-                onNavCountChange={onBuilderNavCountChange}
-                onBoundaryExit={onBuilderBoundaryExit}
                 onPropose={(opts) =>
                   onProposeTasks(activeTopicLesson.id, {
                     ...opts,

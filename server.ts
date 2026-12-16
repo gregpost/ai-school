@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,9 +12,13 @@ import type {
   AccountProfile,
   AccountRole,
   ConnectionSettings,
+  ConnectionUpdatePayload,
   KnowledgeBase,
   LearnerMode,
   Lesson,
+  OfflineLessonProgressEntry,
+  OfflineSyncBundle,
+  OfflineTaskProgressEntry,
   PracticeTask,
   ProviderId,
   ProviderInfo,
@@ -66,7 +71,7 @@ const ai = new GoogleGenAI({
 
 const DEFAULT_CONNECTION: ConnectionSettings = {
   provider: 'gemini',
-  groqModel: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+  groqModel: 'llama-3.3-70b-versatile',
   customBaseUrl: process.env.CUSTOM_LLM_BASE_URL || 'http://127.0.0.1:11434/v1',
   customModel: process.env.CUSTOM_LLM_MODEL || 'qwen2.5-coder:7b',
   customDialect: 'openai',
@@ -393,6 +398,18 @@ async function verifyFirebaseBearerToken(
 type AiCaller =
   | { kind: 'firebase'; uid: string; email: string }
   | { kind: 'legacy'; account: StoredAccount };
+
+function scopeFromAiCaller(caller: AiCaller): string {
+  return caller.kind === 'firebase' ? `fb:${caller.uid}` : `acc:${caller.account.id}`;
+}
+
+async function resolveCallerScope(req: Request): Promise<string> {
+  const fb = await verifyFirebaseBearerToken(req);
+  if (fb) return `fb:${fb.uid}`;
+  const acc = getAuthenticatedAccount(req);
+  if (acc) return `acc:${acc.id}`;
+  return 'default';
+}
 
 async function requireAiCaller(req: Request, res: Response): Promise<AiCaller | null> {
   const fb = await verifyFirebaseBearerToken(req);
@@ -816,8 +833,56 @@ function saveConnectionSettings(next: Partial<ConnectionSettings>): ConnectionSe
   return merged;
 }
 
-function mergeRequestConnection(rawBodyConn?: Partial<ConnectionSettings>, requestedProvider?: ProviderId): ConnectionSettings {
+interface ServerConnectionSettings extends ConnectionSettings {
+  _serverGroqKey?: string;
+}
+
+const runtimeGroqKeys = new Map<string, string>();
+
+function maskSecretKey(key: string): string {
+  const trimmed = key.trim();
+  if (trimmed.length <= 10) return '****';
+  return `${trimmed.slice(0, 6)}...${trimmed.slice(-4)}`;
+}
+
+function resolveGroqKeyInfo(scope = 'default'): {
+  apiKey: string;
+  keySource: 'runtime' | 'none';
+  maskedKey?: string;
+} {
+  const runtimeKey = runtimeGroqKeys.get(scope);
+  if (runtimeKey) {
+    return {
+      apiKey: runtimeKey,
+      keySource: 'runtime',
+      maskedKey: maskSecretKey(runtimeKey),
+    };
+  }
+  return { apiKey: '', keySource: 'none' };
+}
+
+function setRuntimeGroqKey(scope: string, rawKey: string): void {
+  const clean = rawKey.trim();
+  if (!clean) return;
+  if (clean.length < 8 || clean.length > 256 || /\s/.test(clean)) {
+    throw new Error('Некорректный формат ключа Groq API (проверьте длину и отсутствие пробелов).');
+  }
+  runtimeGroqKeys.set(scope, clean);
+}
+
+function clearRuntimeGroqKey(scope: string): void {
+  runtimeGroqKeys.delete(scope);
+}
+
+function mergeRequestConnection(
+  rawBodyConn?: Partial<ConnectionSettings>,
+  requestedProvider?: ProviderId,
+  scope = 'default',
+  overrideGroqKey?: string
+): ServerConnectionSettings {
   const saved = loadConnectionSettings();
+  const explicitKey = typeof overrideGroqKey === 'string' ? overrideGroqKey.trim() : '';
+  const serverKey = explicitKey || resolveGroqKeyInfo(scope).apiKey;
   return {
     provider: requestedProvider || rawBodyConn?.provider || saved.provider,
     groqModel: rawBodyConn?.groqModel || saved.groqModel,
@@ -825,6 +890,7 @@ function mergeRequestConnection(rawBodyConn?: Partial<ConnectionSettings>, reque
     customModel: rawBodyConn?.customModel || saved.customModel,
     customDialect: rawBodyConn?.customDialect || saved.customDialect,
     responseSpeed: rawBodyConn?.responseSpeed || saved.responseSpeed,
+    _serverGroqKey: serverKey || undefined,
   };
 }
 
@@ -842,10 +908,12 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function getProviders(): ProviderInfo[] {
+function getProviders(scope = 'default'): ProviderInfo[] {
+  const saved = loadConnectionSettings();
   const hasGemini = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY');
-  const hasGroq = Boolean(process.env.GROQ_API_KEY);
-  const hasCustom = Boolean(process.env.CUSTOM_LLM_BASE_URL || loadConnectionSettings().customBaseUrl);
+  const groqInfo = resolveGroqKeyInfo(scope);
+  const hasGroq = Boolean(groqInfo.apiKey);
+  const hasCustom = Boolean(process.env.CUSTOM_LLM_BASE_URL || saved.customBaseUrl);
 
   return [
     {
@@ -859,15 +927,16 @@ function getProviders(): ProviderInfo[] {
     {
       id: 'groq',
       label: 'Groq Cloud (LPU API)',
-      model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+      model: saved.groqModel || 'llama-3.3-70b-versatile',
       configured: hasGroq,
       activeByDefault: !hasGemini && hasGroq,
-      requiresServerEnv: 'GROQ_API_KEY',
+      keySource: groqInfo.keySource,
+      maskedKey: groqInfo.maskedKey,
     },
     {
       id: 'custom',
       label: 'Свой удалённый сервер',
-      model: process.env.CUSTOM_LLM_MODEL || 'remote-model',
+      model: saved.customModel || process.env.CUSTOM_LLM_MODEL || 'remote-model',
       configured: hasCustom,
       activeByDefault: false,
       requiresServerEnv: 'CUSTOM_LLM_API_KEY (опционально)',
@@ -920,15 +989,15 @@ function extractJsonObject(rawText: string): unknown {
 }
 
 async function callRemoteLLMJson(
-  conn: ConnectionSettings,
+  conn: ServerConnectionSettings,
   systemInstruction: string,
   userPrompt: string
 ): Promise<unknown> {
   if (conn.provider === 'groq') {
-    const apiKey = process.env.GROQ_API_KEY;
+    const apiKey = conn._serverGroqKey;
     if (!apiKey) {
       throw new Error(
-        'Выбран провайдер Groq, но на сервере не задана переменная окружения GROQ_API_KEY. Задайте GROQ_API_KEY в .env / Secrets или выберите другой способ подключения в меню (Ctrl+M).'
+        'Выбран провайдер Groq, но ключ API не задан. Укажите ключ Groq в настройках нейросети (Ctrl+M).'
       );
     }
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -1929,10 +1998,360 @@ ${filesSummary}
   };
 }
 
+function stableCatalogItemKey(kind: 'subject' | 'lesson' | 'task', item: unknown): string {
+  if (!item || typeof item !== 'object') return '';
+  if (kind === 'subject') {
+    const s = item as SubjectDefinition;
+    return JSON.stringify({
+      id: s.id,
+      name: s.name,
+      tag: s.tag,
+      mode: s.mode,
+      description: s.description || '',
+      color: s.color || 'cyan',
+    });
+  }
+  if (kind === 'lesson') {
+    const l = item as Lesson;
+    return JSON.stringify({
+      id: l.id,
+      slug: l.slug,
+      title: l.title,
+      shortTitle: l.shortTitle || '',
+      subject: l.subject,
+      topic: l.topic,
+      mode: l.mode,
+      summary: l.summary || '',
+      theorySections: l.theorySections || [],
+      examples: l.examples || [],
+      cheatSheet: l.cheatSheet || [],
+      isGenerated: l.isGenerated !== false,
+    });
+  }
+  const t = item as PracticeTask;
+  return JSON.stringify({
+    id: t.id,
+    lessonId: t.lessonId || '',
+    subject: t.subject,
+    topic: t.topic,
+    title: t.title,
+    shortTitle: t.shortTitle || '',
+    mode: t.mode,
+    taskType: t.taskType,
+    language: t.language || '',
+    prompt: t.prompt || '',
+    codeSnippet: t.codeSnippet || '',
+    starterInput: t.starterInput || '',
+    difficulty: t.difficulty || '',
+    referenceHint: t.referenceHint || '',
+    isGenerated: t.isGenerated !== false,
+  });
+}
+
+interface CatalogOverlapItem {
+  kind: 'subject' | 'lesson' | 'task';
+  id: string;
+  label: string;
+  base: unknown | null;
+  local: unknown | null;
+  remote: unknown | null;
+}
+
+function threeWayPartition<T extends { id: string; title?: string; name?: string }>(
+  kind: 'subject' | 'lesson' | 'task',
+  baseList: T[],
+  localList: T[],
+  remoteList: T[]
+): {
+  merged: Map<string, T>;
+  overlaps: CatalogOverlapItem[];
+  localChangesCount: number;
+  remoteChangesCount: number;
+} {
+  const baseMap = new Map(baseList.map((item) => [item.id, item]));
+  const localMap = new Map(localList.map((item) => [item.id, item]));
+  const remoteMap = new Map(remoteList.map((item) => [item.id, item]));
+  const allIds = new Set([...baseMap.keys(), ...localMap.keys(), ...remoteMap.keys()]);
+
+  const merged = new Map<string, T>();
+  const overlaps: CatalogOverlapItem[] = [];
+  let localChangesCount = 0;
+  let remoteChangesCount = 0;
+
+  for (const id of allIds) {
+    const b = baseMap.get(id) ?? null;
+    const l = localMap.get(id) ?? null;
+    const r = remoteMap.get(id) ?? null;
+
+    const bk = b ? stableCatalogItemKey(kind, b) : '';
+    const lk = l ? stableCatalogItemKey(kind, l) : '';
+    const rk = r ? stableCatalogItemKey(kind, r) : '';
+
+    const localChanged = bk !== lk;
+    const remoteChanged = bk !== rk;
+
+    if (localChanged) localChangesCount += 1;
+    if (remoteChanged) remoteChangesCount += 1;
+
+    if (!localChanged && !remoteChanged) {
+      if (r) merged.set(id, r);
+    } else if (localChanged && !remoteChanged) {
+      if (l) merged.set(id, l);
+    } else if (!localChanged && remoteChanged) {
+      if (r) merged.set(id, r);
+    } else if (lk === rk) {
+      if (r) merged.set(id, r);
+    } else {
+      const label =
+        (l as { name?: string; title?: string } | null)?.name ||
+        (l as { name?: string; title?: string } | null)?.title ||
+        (r as { name?: string; title?: string } | null)?.name ||
+        (r as { name?: string; title?: string } | null)?.title ||
+        (b as { name?: string; title?: string } | null)?.name ||
+        (b as { name?: string; title?: string } | null)?.title ||
+        id;
+      overlaps.push({ kind, id, label, base: b, local: l, remote: r });
+    }
+  }
+
+  return { merged, overlaps, localChangesCount, remoteChangesCount };
+}
+
+async function mergeCoursesWithAI(params: {
+  baseCatalog: KnowledgeBase;
+  localCatalog: KnowledgeBase;
+  remoteCatalog: KnowledgeBase;
+  conn: ConnectionSettings;
+}): Promise<{
+  canMerge: boolean;
+  reason?: string;
+  summary?: string;
+  conflicts: string[];
+  mergedCatalog?: KnowledgeBase;
+}> {
+  const baseCat = sanitizeCatalog(params.baseCatalog);
+  const localCat = sanitizeCatalog(params.localCatalog);
+  const remoteCat = sanitizeCatalog(params.remoteCatalog);
+
+  const subPart = threeWayPartition('subject', baseCat.subjects, localCat.subjects, remoteCat.subjects);
+  const lesPart = threeWayPartition('lesson', baseCat.lessons, localCat.lessons, remoteCat.lessons);
+  const taskPart = threeWayPartition('task', baseCat.tasks, localCat.tasks, remoteCat.tasks);
+
+  const allOverlaps = [...subPart.overlaps, ...lesPart.overlaps, ...taskPart.overlaps];
+
+  // Also check cross-entity referential conflicts (e.g., remote deleted course while local added lessons/tasks inside it)
+  const crossConflicts: string[] = [];
+  for (const [, lesson] of lesPart.merged) {
+    if (!subPart.merged.has(lesson.subject) && !subPart.overlaps.some((o) => o.id === lesson.subject)) {
+      crossConflicts.push(`Тема «${lesson.title}» ссылается на удалённый курс (${lesson.subject}).`);
+    }
+  }
+  for (const [, task] of taskPart.merged) {
+    if (!subPart.merged.has(task.subject) && !subPart.overlaps.some((o) => o.id === task.subject)) {
+      crossConflicts.push(`Задача «${task.title}» ссылается на удалённый курс (${task.subject}).`);
+    }
+  }
+
+  if (crossConflicts.length > 0) {
+    return {
+      canMerge: false,
+      reason: 'Обнаружены структурные противоречия между удалением курса и добавлением тем/задач в другой версии.',
+      conflicts: crossConflicts,
+    };
+  }
+
+  // Non-overlapping edits on both sides can be cleanly combined without risking data loss
+  if (allOverlaps.length === 0) {
+    const mergedCatalog = sanitizeCatalog({
+      subjects: Array.from(subPart.merged.values()),
+      lessons: Array.from(lesPart.merged.values()),
+      tasks: Array.from(taskPart.merged.values()),
+      suggestions: [],
+    });
+    return {
+      canMerge: true,
+      summary: `Автоматическое 3-стороннее слияние без конфликтов (локальных правок: ${
+        subPart.localChangesCount + lesPart.localChangesCount + taskPart.localChangesCount
+      }, серверных: ${
+        subPart.remoteChangesCount + lesPart.remoteChangesCount + taskPart.remoteChangesCount
+      }).`,
+      conflicts: [],
+      mergedCatalog,
+    };
+  }
+
+  const systemInstruction = `Ты — интеллектуальный движок 3-стороннего слияния учебных курсов (Git-подобный merge).
+Тебе даны пересекающиеся элементы (курсы, темы, задачи), которые изменились одновременно локально (local) и в удалённой БД (remote) относительно общей базы (base).
+Твоя задача:
+1. Попытаться аккуратно объединить локальные и удалённые изменения без потери важных разделов, теории, ссылок [[topic:...|...]], примеров кода и задач.
+2. Если изменения взаимоисключающие (например: одна сторона удалила курс/тему/задачу, а другая её изменила; или оба переписали одно и то же условие/код/теорию так, что объединение исказит смысл), обязательно верни "canMerge": false и перечисли конфликты на русском языке.
+3. Если же слияние возможно без потери смысла (например, обе стороны добавили разные разделы теории, примеры, шпаргалки или уточнили описание), верни "canMerge": true и список "resolutions" для каждого ID из списка пересечений.`;
+
+  const prompt = `Выполни 3-стороннее слияние для следующих пересекающихся элементов:\n${JSON.stringify(
+    allOverlaps.slice(0, 20),
+    null,
+    2
+  ).slice(0, 32000)}\n\nОтветь строго JSON с полями: canMerge (boolean), reason (string), summary (string), conflicts (string[]), resolutions ([{kind, id, action: "keep"|"delete", subject?, lesson?, task?}]).`;
+
+  interface MergeAiPayload {
+    canMerge?: boolean;
+    reason?: string;
+    summary?: string;
+    conflicts?: string[];
+    resolutions?: Array<{
+      kind?: 'subject' | 'lesson' | 'task';
+      id?: string;
+      action?: 'keep' | 'delete';
+      subject?: Partial<SubjectDefinition>;
+      lesson?: Partial<Lesson>;
+      task?: Partial<PracticeTask>;
+    }>;
+  }
+
+  let parsed: MergeAiPayload;
+  try {
+    if (params.conn.provider === 'groq' || params.conn.provider === 'custom') {
+      parsed = (await callRemoteLLMJson(params.conn, systemInstruction, prompt)) as MergeAiPayload;
+    } else {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: prompt,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: params.conn.responseSpeed === 'deep' ? 'medium' : 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              canMerge: { type: 'boolean' },
+              reason: { type: 'string' },
+              summary: { type: 'string' },
+              conflicts: { type: 'array', items: { type: 'string' } },
+              resolutions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string' },
+                    id: { type: 'string' },
+                    action: { type: 'string' },
+                    subject: { type: 'object' },
+                    lesson: { type: 'object' },
+                    task: { type: 'object' },
+                  },
+                  required: ['kind', 'id', 'action'],
+                },
+              },
+            },
+            required: ['canMerge', 'conflicts'],
+          },
+        },
+        store: false,
+      });
+      const rawText = interaction.output_text?.trim() || '{}';
+      parsed = extractJsonObject(rawText) as MergeAiPayload;
+    }
+  } catch (err) {
+    return {
+      canMerge: false,
+      reason: `ИИ не смог выполнить автоматическое слияние: ${
+        err instanceof Error ? err.message : 'ошибка нейросети'
+      }`,
+      conflicts: allOverlaps.map((o) => `${o.kind}: ${o.label}`),
+    };
+  }
+
+  if (!parsed || parsed.canMerge !== true) {
+    return {
+      canMerge: false,
+      reason:
+        typeof parsed?.reason === 'string' && parsed.reason.trim()
+          ? parsed.reason.trim()
+          : 'Обнаружены несовместимые параллельные изменения в тех же курсах/темах.',
+      conflicts:
+        Array.isArray(parsed?.conflicts) && parsed.conflicts.length > 0
+          ? parsed.conflicts.map((c) => String(c))
+          : allOverlaps.map((o) => `${o.kind}: ${o.label}`),
+    };
+  }
+
+  const resolutions = new Map(
+    (Array.isArray(parsed.resolutions) ? parsed.resolutions : [])
+      .filter((r) => r && r.kind && r.id)
+      .map((r) => [`${r.kind}:${r.id}`, r])
+  );
+
+  for (const overlap of allOverlaps) {
+    const resItem = resolutions.get(`${overlap.kind}:${overlap.id}`);
+    if (!resItem) {
+      return {
+        canMerge: false,
+        reason: `ИИ не вернул итоговое решение для элемента «${overlap.label}».`,
+        conflicts: allOverlaps.map((o) => `${o.kind}: ${o.label}`),
+      };
+    }
+    if (resItem.action === 'delete') continue;
+    if (overlap.kind === 'subject') {
+      const fallback = (overlap.local || overlap.remote || overlap.base) as SubjectDefinition;
+      const mergedSubj: SubjectDefinition = {
+        ...fallback,
+        ...(resItem.subject || {}),
+        id: overlap.id,
+      };
+      subPart.merged.set(overlap.id, mergedSubj);
+    } else if (overlap.kind === 'lesson') {
+      const fallback = (overlap.local || overlap.remote || overlap.base) as Lesson;
+      const mergedLesson: Lesson = {
+        ...fallback,
+        ...(resItem.lesson || {}),
+        id: overlap.id,
+        slug: fallback.slug,
+        subject: fallback.subject,
+        topic: fallback.topic,
+        createdAt: fallback.createdAt || new Date().toISOString(),
+      };
+      lesPart.merged.set(overlap.id, mergedLesson);
+    } else if (overlap.kind === 'task') {
+      const fallback = (overlap.local || overlap.remote || overlap.base) as PracticeTask;
+      const mergedTask: PracticeTask = {
+        ...fallback,
+        ...(resItem.task || {}),
+        id: overlap.id,
+        subject: fallback.subject,
+        topic: fallback.topic,
+        lessonId: fallback.lessonId,
+        createdAt: fallback.createdAt || new Date().toISOString(),
+      };
+      taskPart.merged.set(overlap.id, mergedTask);
+    }
+  }
+
+  const finalCatalog = sanitizeCatalog({
+    subjects: Array.from(subPart.merged.values()),
+    lessons: Array.from(lesPart.merged.values()).filter((l) => subPart.merged.has(l.subject)),
+    tasks: Array.from(taskPart.merged.values()).filter((t) => subPart.merged.has(t.subject)),
+    suggestions: [],
+  });
+
+  return {
+    canMerge: true,
+    summary:
+      typeof parsed.summary === 'string' && parsed.summary.trim()
+        ? parsed.summary.trim()
+        : `ИИ успешно объединил изменения (${allOverlaps.length} пересечений).`,
+    conflicts: [],
+    mergedCatalog: finalCatalog,
+  };
+}
+
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   // Basic CSRF guard for cookie-authenticated mutations
   app.use('/api', (req, res, next) => {
@@ -2160,25 +2579,33 @@ async function startServer() {
   });
 
   // ==================== PROVIDERS & CONNECTION ====================
-  app.get('/api/providers', (_req, res) => {
+  app.get('/api/providers', async (req, res) => {
+    const scope = await resolveCallerScope(req);
     res.json({
-      providers: getProviders(),
+      providers: getProviders(scope),
       connection: loadConnectionSettings(),
     });
   });
 
-  app.get('/api/connection', (_req, res) => {
-    res.json({ connection: loadConnectionSettings(), providers: getProviders() });
+  app.get('/api/connection', async (req, res) => {
+    const scope = await resolveCallerScope(req);
+    res.json({ connection: loadConnectionSettings(), providers: getProviders(scope) });
   });
 
-  app.post('/api/connection', (req, res) => {
+  app.post('/api/connection', async (req, res) => {
     try {
-      const body = req.body as Partial<ConnectionSettings>;
+      const scope = await resolveCallerScope(req);
+      const body = (req.body || {}) as Partial<ConnectionUpdatePayload>;
       if (body.provider === 'custom' && body.customBaseUrl) {
         validateRemoteUrl(body.customBaseUrl);
       }
+      if (body.clearGroqApiKey) {
+        clearRuntimeGroqKey(scope);
+      } else if (typeof body.groqApiKey === 'string' && body.groqApiKey.trim()) {
+        setRuntimeGroqKey(scope, body.groqApiKey);
+      }
       const saved = saveConnectionSettings(body);
-      res.json({ connection: saved, providers: getProviders() });
+      res.json({ connection: saved, providers: getProviders(scope) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Некорректные настройки подключения' });
     }
@@ -2187,7 +2614,18 @@ async function startServer() {
   app.post('/api/providers/test', async (req, res) => {
     const started = Date.now();
     try {
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const scope = await resolveCallerScope(req);
+      const bodyConn = req.body?.connection as Partial<ConnectionUpdatePayload> | undefined;
+      const overrideGroqKey =
+        typeof bodyConn?.groqApiKey === 'string' && bodyConn.groqApiKey.trim()
+          ? bodyConn.groqApiKey.trim()
+          : typeof req.body?.groqApiKey === 'string' && req.body.groqApiKey.trim()
+            ? String(req.body.groqApiKey).trim()
+            : undefined;
+      if (overrideGroqKey && (overrideGroqKey.length < 8 || overrideGroqKey.length > 256 || /\s/.test(overrideGroqKey))) {
+        throw new Error('Некорректный формат ключа Groq API.');
+      }
+      const conn = mergeRequestConnection(bodyConn, req.body?.provider, scope, overrideGroqKey);
       if (conn.provider === 'gemini') {
         const resp = await ai.models.generateContent({
           model: 'gemini-4-hydrogen',
@@ -2450,7 +2888,7 @@ async function startServer() {
         return;
       }
 
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, `acc:${account.id}`);
       const subjectDef = catalog.subjects.find((s) => s.id === lesson.subject);
       const courseMode: LearnerMode = subjectDef?.mode || lesson.mode || 'pro';
       const topicPrompt = lesson.summary
@@ -2515,7 +2953,7 @@ async function startServer() {
         return;
       }
 
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, `acc:${account.id}`);
       const subjectDef = catalog.subjects.find((s) => s.id === task.subject);
       const courseMode: LearnerMode = subjectDef?.mode || task.mode || 'pro';
       const generated = await generateTaskWithAI(
@@ -2649,7 +3087,7 @@ async function startServer() {
         : loadGlobalCatalog()
             .subjects.filter((s) => s.mode === courseMode)
             .map((s) => s.name);
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
       const items = await proposeSubjectsWithAI({
         mode: courseMode,
         requestText: typeof req.body?.requestText === 'string' ? req.body.requestText.trim() : undefined,
@@ -2701,7 +3139,7 @@ async function startServer() {
         }
       }
 
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
       const items = await proposeTopicsWithAI({
         subjectName,
         mode: subjectMode,
@@ -2758,7 +3196,7 @@ async function startServer() {
         }
       }
 
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
       const items = await proposeTasksWithAI({
         subjectName: subjectName || 'Программирование',
         topicTitle,
@@ -3111,7 +3549,7 @@ async function startServer() {
       const subjectName = typeof req.body?.subjectName === 'string' ? req.body.subjectName.trim() : undefined;
       const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim() : '';
       const courseLessons = sanitizeCourseLessons(req.body?.courseLessons);
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
       const promptTopic = summary ? `${topic} — ${summary}` : topic;
       const generated = await generateLessonWithAI(
         promptTopic,
@@ -3144,7 +3582,7 @@ async function startServer() {
       const subjectName = typeof req.body?.subjectName === 'string' ? req.body.subjectName.trim() : undefined;
       const effectiveMode: LearnerMode = req.body?.mode === 'kid' ? 'kid' : 'pro';
       const courseLessons = sanitizeCourseLessons(req.body?.courseLessons);
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
 
       const generated = await askTheoryQuestionWithAI({
         question,
@@ -3198,7 +3636,7 @@ async function startServer() {
       const subjectId = typeof req.body?.subject === 'string' ? req.body.subject.trim() : undefined;
       const subjectName = typeof req.body?.subjectName === 'string' ? req.body.subjectName.trim() : undefined;
       const referenceHint = typeof req.body?.referenceHint === 'string' ? req.body.referenceHint.trim() : undefined;
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
       const generated = await generateTaskWithAI(
         topic,
         courseMode,
@@ -3224,7 +3662,7 @@ async function startServer() {
         res.status(400).json({ error: 'Укажите название и файлы проекта для проверки.' });
         return;
       }
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
       const review = await reviewCourseworkWithAI({
         title,
         description: String(req.body?.description || ''),
@@ -3243,6 +3681,34 @@ async function startServer() {
     }
   });
 
+  app.post('/api/ai/merge-courses', async (req, res) => {
+    const caller = await requireAiCaller(req, res);
+    if (!caller) return;
+    try {
+      const baseCatalog = req.body?.baseCatalog as KnowledgeBase | undefined;
+      const localCatalog = req.body?.localCatalog as KnowledgeBase | undefined;
+      const remoteCatalog = req.body?.remoteCatalog as KnowledgeBase | undefined;
+      if (!localCatalog || !remoteCatalog) {
+        res.status(400).json({ error: 'Передайте локальный и удалённый каталоги курсов для слияния.' });
+        return;
+      }
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
+      const result = await mergeCoursesWithAI({
+        baseCatalog: baseCatalog || { subjects: [], lessons: [], tasks: [], suggestions: [] },
+        localCatalog,
+        remoteCatalog,
+        conn,
+      });
+      res.json(result);
+    } catch (err) {
+      res.json({
+        canMerge: false,
+        reason: err instanceof Error ? err.message : 'Сбой при попытке ИИ-слияния курсов.',
+        conflicts: [],
+      });
+    }
+  });
+
   app.post('/api/ai/lesson', async (req, res) => {
     const caller = await requireAiCaller(req, res);
     if (!caller) return;
@@ -3251,7 +3717,7 @@ async function startServer() {
       const rawSubject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
       const subjectHint: SubjectFilter | undefined = rawSubject && rawSubject !== 'all' ? rawSubject : undefined;
       const forceNew = Boolean(req.body?.forceNew);
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
 
       if (!topic) {
         res.status(400).json({ error: 'Укажите тему или навык для изучения.' });
@@ -3402,7 +3868,7 @@ async function startServer() {
       const lessonId = req.body?.lessonId ? String(req.body.lessonId) : undefined;
       const customPrompt = req.body?.customPrompt ? String(req.body.customPrompt).trim() : undefined;
       const forceNew = Boolean(req.body?.forceNew);
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
 
       if (!topic) {
         res.status(400).json({ error: 'Укажите тему для задачи.' });
@@ -3520,7 +3986,7 @@ async function startServer() {
     try {
       const taskId = String(req.body?.taskId || '');
       const userAnswer = String(req.body?.userAnswer || '').trim();
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, scopeFromAiCaller(caller));
 
       if (!userAnswer) {
         res.status(400).json({ error: 'Введите решение перед отправкой на проверку.' });
@@ -3638,7 +4104,7 @@ async function startServer() {
     try {
       const rawSubject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : '';
       const subjectHint: SubjectFilter | undefined = rawSubject && rawSubject !== 'all' ? rawSubject : undefined;
-      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider);
+      const conn = mergeRequestConnection(req.body?.connection, req.body?.provider, `acc:${account.id}`);
       const catalog = loadGlobalCatalog();
       const subjectDef = subjectHint ? catalog.subjects.find((s) => s.id === subjectHint) : undefined;
       const effectiveMode: LearnerMode =
@@ -3675,23 +4141,273 @@ async function startServer() {
     }
   });
 
+  // ==================== OFFLINE SYNC BUNDLE & CLI EXPORT ====================
+  app.get('/api/sync/bundle', (req, res) => {
+    const catalog = loadGlobalCatalog();
+    const account = getAuthenticatedAccount(req);
+    const lessonProgress: OfflineLessonProgressEntry[] = [];
+    const taskProgress: OfflineTaskProgressEntry[] = [];
+
+    if (account) {
+      const ws = loadStudentWorkspace(account.id, catalog, account.mode);
+      for (const [lessonId, lp] of Object.entries(ws.lessonProgress)) {
+        lessonProgress.push({
+          accountId: account.id,
+          lessonId,
+          completedCount: lp.completedCount,
+          lastCompletedAt: lp.lastCompletedAt,
+        });
+      }
+      for (const [taskId, tp] of Object.entries(ws.taskProgress)) {
+        taskProgress.push({
+          accountId: account.id,
+          taskId,
+          solved: tp.solved,
+          attempts: tp.attempts,
+        });
+      }
+    }
+
+    const bundle: OfflineSyncBundle = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      source: 'server',
+      catalog: {
+        subjects: catalog.subjects,
+        lessons: catalog.lessons,
+        tasks: catalog.tasks,
+        suggestions: [],
+      },
+      lessonProgress: lessonProgress.length > 0 ? lessonProgress : undefined,
+      taskProgress: taskProgress.length > 0 ? taskProgress : undefined,
+    };
+    res.json(bundle);
+  });
+
+  app.post('/api/sync/bundle', async (req, res) => {
+    const caller = await requireAiCaller(req, res);
+    if (!caller) return;
+    try {
+      const incoming = req.body as Partial<OfflineSyncBundle> | undefined;
+      if (!incoming || incoming.version !== 1 || !incoming.catalog || typeof incoming.catalog !== 'object') {
+        res.status(400).json({ error: 'Передайте корректный OfflineSyncBundle (version: 1).' });
+        return;
+      }
+
+      const currentCatalog = loadGlobalCatalog();
+      const incomingCatalog = sanitizeCatalog(incoming.catalog);
+
+      const subjectMap = new Map(currentCatalog.subjects.map((s) => [s.id, s]));
+      let addedSubjects = 0;
+      for (const s of incomingCatalog.subjects) {
+        if (!subjectMap.has(s.id)) {
+          subjectMap.set(s.id, s);
+          addedSubjects += 1;
+        }
+      }
+
+      const lessonMap = new Map(currentCatalog.lessons.map((l) => [l.id, l]));
+      let addedLessons = 0;
+      for (const l of incomingCatalog.lessons) {
+        const existing = lessonMap.get(l.id);
+        if (!existing) {
+          lessonMap.set(l.id, l);
+          addedLessons += 1;
+        } else if (existing.isGenerated === false && l.isGenerated !== false) {
+          lessonMap.set(l.id, {
+            ...existing,
+            ...l,
+            completedCount: 0,
+            lastCompletedAt: undefined,
+          });
+        }
+      }
+
+      const taskMap = new Map(currentCatalog.tasks.map((t) => [t.id, t]));
+      let addedTasks = 0;
+      for (const t of incomingCatalog.tasks) {
+        const existing = taskMap.get(t.id);
+        if (!existing) {
+          taskMap.set(t.id, t);
+          addedTasks += 1;
+        } else if (existing.isGenerated === false && t.isGenerated !== false) {
+          taskMap.set(t.id, {
+            ...existing,
+            ...t,
+            solved: false,
+            attempts: [],
+          });
+        }
+      }
+
+      const savedCatalog = saveGlobalCatalog({
+        subjects: Array.from(subjectMap.values()),
+        lessons: Array.from(lessonMap.values()),
+        tasks: Array.from(taskMap.values()),
+        suggestions: currentCatalog.suggestions,
+      });
+
+      if (caller.kind === 'legacy') {
+        const ws = loadStudentWorkspace(caller.account.id, savedCatalog, caller.account.mode);
+        let wsChanged = false;
+        for (const lp of incoming.lessonProgress || []) {
+          if (!lp?.lessonId) continue;
+          const prev = ws.lessonProgress[lp.lessonId];
+          const maxCount = Math.max(prev?.completedCount || 0, Math.floor(lp.completedCount || 0));
+          if (maxCount > (prev?.completedCount || 0)) {
+            ws.lessonProgress[lp.lessonId] = {
+              completedCount: maxCount,
+              lastCompletedAt: lp.lastCompletedAt || prev?.lastCompletedAt,
+            };
+            wsChanged = true;
+          }
+        }
+        for (const tp of incoming.taskProgress || []) {
+          if (!tp?.taskId) continue;
+          const prev = ws.taskProgress[tp.taskId] || { solved: false, attempts: [] };
+          const attMap = new Map(prev.attempts.map((a) => [a.id, a]));
+          for (const a of tp.attempts || []) {
+            if (a?.id && !attMap.has(a.id)) attMap.set(a.id, a);
+          }
+          const nextSolved = Boolean(prev.solved || tp.solved);
+          if (attMap.size > prev.attempts.length || nextSolved !== prev.solved) {
+            ws.taskProgress[tp.taskId] = {
+              solved: nextSolved,
+              attempts: Array.from(attMap.values()),
+            };
+            wsChanged = true;
+          }
+        }
+        if (wsChanged) {
+          saveStudentWorkspace(caller.account.id, ws);
+        }
+      }
+
+      const outBundle: OfflineSyncBundle = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        source: 'server',
+        catalog: {
+          subjects: savedCatalog.subjects,
+          lessons: savedCatalog.lessons,
+          tasks: savedCatalog.tasks,
+          suggestions: [],
+        },
+      };
+
+      res.json({
+        ok: true,
+        stats: { addedSubjects, addedLessons, addedTasks },
+        bundle: outBundle,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Ошибка синхронизации пакета' });
+    }
+  });
+
   app.get('/api/export-cli', (_req, res) => {
-    const script = buildLinuxCliScript();
+    const catalog = loadGlobalCatalog();
+    const script = buildLinuxCliScript(catalog);
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="linux-trainer-cli.mjs"');
     res.send(script);
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const hmrDisabled =
+      process.env.DISABLE_HMR === 'true' ||
+      Boolean(process.env.K_SERVICE || process.env.APPLET_ID);
     const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: hmrDisabled ? false : undefined,
-        watch: hmrDisabled ? null : {},
-      },
+      server: hmrDisabled
+        ? {
+            middlewareMode: true,
+            hmr: false,
+            ws: false,
+            watch: null,
+          }
+        : {
+            middlewareMode: { server: httpServer },
+            hmr: { server: httpServer },
+          },
       appType: 'spa',
     });
+    if (hmrDisabled) {
+      const noWsViteClient = `
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    sheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+}
+export function updateStyle(id, content) {
+  if (typeof document === 'undefined' || linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  if (typeof document === 'undefined') return;
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id="' + CSS.escape(id) + '"]').forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style && style.parentNode) {
+    style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    decline() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const parsed = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (parsed.search ? '&' + parsed.search.slice(1) : '') + (parsed.hash || '');
+}
+export class ErrorOverlay {
+  constructor(err) {
+    const el = typeof document !== 'undefined' ? document.createElement('pre') : null;
+    if (el) {
+      el.style.cssText = 'padding:16px;font-family:monospace;white-space:pre-wrap;color:#be123c;background:#fff;';
+      el.textContent = err && (err.stack || err.message) ? (err.stack || err.message) : String(err || 'Vite error');
+    }
+    return el || {};
+  }
+}
+`;
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(noWsViteClient);
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
@@ -3701,12 +4417,12 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`NeuroShell server listening on http://0.0.0.0:${PORT}`);
   });
-  server.requestTimeout = 120_000;
-  server.keepAliveTimeout = 65_000;
-  server.headersTimeout = 66_000;
+  httpServer.requestTimeout = 120_000;
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
 }
 
 startServer().catch((err) => {

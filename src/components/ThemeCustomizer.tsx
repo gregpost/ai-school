@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createDefaultTheme, isValidHexColor, THEME_PRESETS } from '../themes';
 import type { AccountProfile, UserThemeSettings } from '../types';
 import { AsciiBoxBottom, AsciiBoxTop } from './AsciiBox';
+import { AsciiInput } from './AsciiField';
 
 interface ThemeCustomizerProps {
   currentAccount: AccountProfile;
@@ -27,11 +28,11 @@ const COLOR_FIELDS: Array<{ key: ColorFieldKey; label: string; hint: string }> =
   { key: 'surface', label: 'Фон полей', hint: 'Поля ввода и кода' },
   { key: 'textPrimary', label: 'Основной текст', hint: 'Текст уроков и списков' },
   { key: 'textMuted', label: 'Приглушённый текст', hint: 'Подсказки и разделители' },
-  { key: 'accent', label: 'Главный акцент', hint: 'Рамки, активные кнопки' },
+  { key: 'accent', label: 'Главный акцент', hint: 'Активные кнопки и курсор' },
   { key: 'success', label: 'Успех / Профиль', hint: 'Имя учётки, решённые задачи' },
-  { key: 'warning', label: 'Курсор / Выделение', hint: 'Стрелки >> << и статусы' },
+  { key: 'warning', label: 'Курсор / Выделение', hint: 'Рамки кода и предупреждения' },
   { key: 'secondary', label: 'Вторичный акцент', hint: 'Кнопки создания и админа' },
-  { key: 'danger', label: 'Ошибки / Удаление', hint: 'Предупреждения и [x]' },
+  { key: 'danger', label: 'Ошибки / Удаление', hint: 'Ошибки и [x]' },
 ];
 
 export function ThemeCustomizer({
@@ -106,7 +107,7 @@ export function ThemeCustomizer({
     try {
       const saved = await onSaveTheme(def);
       setDraft(saved);
-      setNotice('[OK] Установлена стандартная палитра Linux TTY.');
+      setNotice('[OK] Установлена стандартная белая минималистичная палитра.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка сброса темы');
     } finally {
@@ -115,12 +116,12 @@ export function ThemeCustomizer({
   };
 
   return (
-    <div className="space-y-4 font-mono text-xs sm:text-[13px] leading-relaxed">
+    <div className="space-y-5 font-mono text-xs sm:text-[13px] leading-relaxed">
       <div className="flex items-center justify-between text-xs">
         <button
           type="button"
           onClick={onBack}
-          className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1 cursor-pointer"
+          className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1.5 py-0.5 cursor-pointer"
         >
           &lt;- Назад
         </button>
@@ -129,22 +130,23 @@ export function ThemeCustomizer({
         </span>
       </div>
 
-      <div>
+      <div className="space-y-2">
         <AsciiBoxTop title="ЦВЕТА ОФОРМЛЕНИЯ ПРИЛОЖЕНИЯ" tone="cyan" variant="double" />
-        <div className="bg-black px-2 py-2 space-y-2">
+        <div className="space-y-2">
           <div className="text-slate-300">
-            | Настройте палитру терминала для учётной записи «{currentAccount.name}». У каждого пользователя сохраняются свои цвета в базе данных.
+            Настройте палитру терминала для учётной записи «{currentAccount.name}». У каждого пользователя сохраняются свои цвета в базе данных.
           </div>
 
           <div className="space-y-1 pt-1">
-            <div className="text-slate-400">| Готовые схемы:</div>
-            <div className="space-y-1 pl-2">
-              {THEME_PRESETS.map((preset) => {
+            <div className="text-slate-400">Готовые схемы:</div>
+            <div className="space-y-1">
+              {THEME_PRESETS.map((preset, idx) => {
                 const selected = draft.presetId === preset.id;
                 return (
                   <button
                     key={preset.id}
                     type="button"
+                    data-nav-autofocus={idx === 0 ? 'true' : undefined}
                     onClick={() => selectPreset(preset.id)}
                     className={`w-full text-left px-2 py-1 flex flex-wrap items-center justify-between gap-2 cursor-pointer ${
                       selected
@@ -166,64 +168,58 @@ export function ThemeCustomizer({
         <AsciiBoxBottom tone="cyan" variant="double" />
       </div>
 
-      <div>
+      <div className="space-y-2.5">
         <AsciiBoxTop title="ТОЧНАЯ НАСТРОЙКА ЦВЕТОВ (#RRGGBB)" tone="purple" variant="single" />
-        <div className="bg-black px-2 py-2 space-y-2.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {COLOR_FIELDS.map((field) => {
-              const val = draft[field.key];
-              const valid = isValidHexColor(val);
-              return (
-                <div key={field.key} className="bg-[#070b10] p-2 space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-200 font-bold">{field.label}</span>
-                    <input
-                      type="color"
-                      aria-label={field.label}
-                      value={valid ? val : '#000000'}
-                      onChange={(e) => updateColorField(field.key, e.target.value)}
-                      className="w-7 h-5 bg-transparent cursor-pointer border-0 p-0"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-purple-400">&gt;</span>
-                    <input
-                      type="text"
-                      value={val}
-                      onChange={(e) => updateColorField(field.key, e.target.value)}
-                      maxLength={7}
-                      className={`w-full bg-black px-2 py-0.5 font-mono text-xs focus:outline-none ${
-                        valid ? 'text-slate-100' : 'text-rose-400'
-                      }`}
-                    />
-                  </div>
-                  <div className="text-[11px] text-slate-400">{field.hint}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {COLOR_FIELDS.map((field) => {
+            const val = draft[field.key];
+            const valid = isValidHexColor(val);
+            return (
+              <div key={field.key} className="bg-[#070b10] p-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-200 font-bold">{field.label}</span>
+                  <span
+                    className="font-bold select-text"
+                    style={{ color: valid ? val : undefined }}
+                    aria-hidden="true"
+                  >
+                    [###]
+                  </span>
                 </div>
-              );
-            })}
-          </div>
+                <AsciiInput
+                  value={val}
+                  onChange={(nextVal) => updateColorField(field.key, nextVal)}
+                  maxLength={7}
+                  placeholder="#ffffff"
+                  tone={valid ? 'purple' : 'rose'}
+                  prefix=">"
+                />
+                <div className="text-[11px] text-slate-400">{field.hint}</div>
+              </div>
+            );
+          })}
+        </div>
 
-          {error && <div className="text-rose-400">| [!] {error}</div>}
-          {notice && <div className="text-emerald-400">| {notice}</div>}
+        {error && <div className="text-rose-400">[!] {error}</div>}
+        {notice && <div className="text-emerald-400">{notice}</div>}
 
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleSave()}
-              className="bg-emerald-400 text-black font-bold px-3 py-1 hover:bg-emerald-300 disabled:opacity-40 cursor-pointer"
-            >
-              [ {busy ? 'Сохранение...' : 'Сохранить цвета в БД'} ]
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleReset()}
-              className="text-slate-300 px-2 py-1 hover:bg-slate-200 hover:text-black cursor-pointer"
-            >
-              [ Сбросить по умолчанию ]
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleSave()}
+            className="bg-emerald-400 text-black font-bold px-3 py-1 hover:bg-emerald-300 disabled:opacity-40 cursor-pointer"
+          >
+            [ {busy ? 'Сохранение...' : 'Сохранить цвета в БД'} ]
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleReset()}
+            className="text-slate-300 px-2 py-1 hover:bg-slate-200 hover:text-black cursor-pointer"
+          >
+            [ Сбросить по умолчанию ]
+          </button>
         </div>
         <AsciiBoxBottom tone="purple" variant="single" />
       </div>

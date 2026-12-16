@@ -24,7 +24,7 @@ export function VirtualKeypad({ visible, onPressKey }: VirtualKeypadProps) {
   if (!visible) return null;
 
   return (
-    <div className="bg-black px-2 pb-1.5 font-mono text-xs select-none">
+    <div data-nav-exclude="true" className="bg-black px-2 pb-1.5 font-mono text-xs select-text">
       <AsciiDivider tone="cyan" edge="+" />
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         {/* Console D-Pad */}

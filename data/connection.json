@@ -1,0 +1,8 @@
+{
+  "provider": "gemini",
+  "groqModel": "llama-3.3-70b-versatile",
+  "customBaseUrl": "http://127.0.0.1:11434/v1",
+  "customModel": "qwen2.5-coder:7b",
+  "customDialect": "openai",
+  "responseSpeed": "fast"
+}

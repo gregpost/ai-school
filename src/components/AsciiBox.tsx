@@ -8,9 +8,13 @@ const TONE_CLASS: Record<AsciiTone, string> = {
   amber: 'text-amber-300',
   rose: 'text-rose-400',
   emerald: 'text-emerald-400',
-  slate: 'text-slate-600',
+  slate: 'text-slate-400',
 };
 
+/**
+ * Minimalist frameless ASCII section heading (all outer box frames removed per design spec;
+ * only CodeBlock preserves ASCII box frames).
+ */
 export function AsciiBoxTop({
   title,
   tone = 'cyan',
@@ -20,65 +24,36 @@ export function AsciiBoxTop({
   tone?: AsciiTone;
   variant?: 'single' | 'double';
 }) {
-  const fill = variant === 'double' ? '=' : '-';
+  if (!title) return null;
   const color = TONE_CLASS[tone];
   return (
     <div
-      className={`flex items-center ${color} font-mono text-xs sm:text-[13px] select-none overflow-hidden whitespace-nowrap leading-none py-0.5`}
+      className={`font-mono text-xs sm:text-[13px] select-text leading-snug pt-1 pb-0.5 font-bold ${color}`}
     >
-      <span className="shrink-0">+{fill}</span>
-      {title && (
-        <>
-          <span className="shrink-0">{fill} </span>
-          <span className="font-bold shrink-0">{title}</span>
-          <span className="shrink-0"> </span>
-        </>
-      )}
-      <span className="flex-1 overflow-hidden">{fill.repeat(140)}</span>
-      <span className="shrink-0">+</span>
+      {variant === 'double' ? `== ${title} ==` : `-- ${title} --`}
     </div>
   );
 }
 
-export function AsciiBoxBottom({
-  tone = 'cyan',
-  variant = 'single',
-}: {
+/**
+ * Minimalist spacer replacing old box bottom border.
+ */
+export function AsciiBoxBottom(_props: {
   tone?: AsciiTone;
   variant?: 'single' | 'double';
 }) {
-  const fill = variant === 'double' ? '=' : '-';
-  const color = TONE_CLASS[tone];
-  return (
-    <div
-      className={`flex items-center ${color} font-mono text-xs sm:text-[13px] select-none overflow-hidden whitespace-nowrap leading-none py-0.5`}
-    >
-      <span className="shrink-0">+</span>
-      <span className="flex-1 overflow-hidden">{fill.repeat(140)}</span>
-      <span className="shrink-0">+</span>
-    </div>
-  );
+  return <div className="h-1" aria-hidden="true" />;
 }
 
-export function AsciiDivider({
-  tone = 'slate',
-  variant = 'single',
-  edge = '|',
-}: {
+/**
+ * Minimalist whitespace separator replacing horizontal ASCII borders.
+ */
+export function AsciiDivider(_props: {
   tone?: AsciiTone;
   variant?: 'single' | 'double';
   edge?: '|' | '+';
 }) {
-  const fill = variant === 'double' ? '=' : '-';
-  return (
-    <div
-      className={`flex items-center ${TONE_CLASS[tone]} font-mono text-xs sm:text-[13px] select-none overflow-hidden whitespace-nowrap leading-none py-0.5`}
-    >
-      <span className="shrink-0">{edge}</span>
-      <span className="flex-1 overflow-hidden">{fill.repeat(140)}</span>
-      <span className="shrink-0">{edge}</span>
-    </div>
-  );
+  return <div className="h-1.5" aria-hidden="true" />;
 }
 
 const SPINNER_FRAMES = ['|', '/', '-', '\\'];

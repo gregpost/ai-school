@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { AccountProfile, AccountRole, SubjectDefinition } from '../types';
 import { AsciiBoxBottom, AsciiBoxTop } from './AsciiBox';
+import { AsciiInput } from './AsciiField';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AccountsScreenProps {
   initialized: boolean;
@@ -19,6 +21,9 @@ interface AccountsScreenProps {
   onRequestDeleteAccount: (account: AccountProfile) => void;
   onOpenCourseStudio?: () => void;
   onOpenTheme?: () => void;
+  onOpenSync?: () => void;
+  onSyncNow?: () => void;
+  syncing?: boolean;
   cloudEmail?: string | null;
   onDisconnectCloud?: () => void;
   onContinue?: () => void;
@@ -35,6 +40,9 @@ export function AccountsScreen({
   onRequestDeleteAccount,
   onOpenCourseStudio,
   onOpenTheme,
+  onOpenSync,
+  onSyncNow,
+  syncing,
   cloudEmail,
   onDisconnectCloud,
   onContinue,
@@ -70,8 +78,7 @@ export function AccountsScreen({
     });
   };
 
-  const handleLoginSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitLogin = async () => {
     if (!effectiveLoginId || !loginPassword || loginBusy) return;
     setLoginBusy(true);
     setLoginError(null);
@@ -85,13 +92,17 @@ export function AccountsScreen({
     }
   };
 
+  const handleLoginSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitLogin();
+  };
+
   const passwordsMismatch =
     confirmPassword.length > 0 && newPassword !== confirmPassword;
   const passwordsMatch =
     newPassword.length >= 3 && confirmPassword.length > 0 && newPassword === confirmPassword;
 
-  const handleRegisterSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitRegister = async () => {
     if (!newName.trim() || !newPassword || regBusy) return;
     if (newPassword.length < 3) {
       setRegError('Пароль должен содержать минимум 3 символа.');
@@ -126,32 +137,37 @@ export function AccountsScreen({
     }
   };
 
+  const handleRegisterSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitRegister();
+  };
+
   return (
-    <div className="space-y-4 font-mono text-xs sm:text-[13px] leading-relaxed">
+    <div className="space-y-5 font-mono text-xs sm:text-[13px] leading-relaxed">
       {currentAccount && onContinue && (
         <div className="flex items-center justify-between text-xs">
           <button
             type="button"
             onClick={onContinue}
-            className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1 cursor-pointer"
+            className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1.5 py-0.5 cursor-pointer"
           >
             &lt;- Перейти к предметам
           </button>
         </div>
       )}
 
-      <div>
+      <div className="space-y-2.5">
         <AsciiBoxTop
           title={initialized ? 'ЛИЧНЫЙ КАБИНЕТ' : 'СОЗДАНИЕ АДМИНИСТРАТОРА'}
           tone="cyan"
           variant="double"
         />
 
-        <div className="bg-black px-2 py-2 space-y-2.5">
+        <div className="space-y-2.5">
           {cloudEmail && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
               <span>
-                | Облачная БД Firestore: <span className="text-cyan-300">{cloudEmail}</span>
+                Облачная БД Firestore: <span className="text-cyan-300">{cloudEmail}</span>
               </span>
               {onDisconnectCloud && (
                 <button
@@ -167,13 +183,12 @@ export function AccountsScreen({
 
           {!initialized ? (
             <p className="text-slate-300">
-              | Создайте первую учётную запись, чтобы хранить в облачной базе курсы, курсовые проекты, цвета оформления и личный прогресс учеников. Первая учётная запись получает права администратора.
+              Создайте первую учётную запись, чтобы хранить в облачной базе курсы, курсовые проекты, цвета оформления и личный прогресс учеников. Первая учётная запись получает права администратора.
             </p>
           ) : currentAccount ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
                 <div>
-                  <span className="text-cyan-400 select-none mr-1.5">|</span>
                   Вы вошли как:{' '}
                   <span className="text-emerald-400 font-bold">{currentAccount.name}</span>{' '}
                   <span className="text-cyan-300">
@@ -182,6 +197,26 @@ export function AccountsScreen({
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                {onSyncNow && (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    onClick={onSyncNow}
+                    className="bg-emerald-400 text-black font-bold px-2 py-0.5 hover:bg-emerald-300 disabled:opacity-40 cursor-pointer"
+                  >
+                    {syncing ? '[ Синхронизация... ]' : '[ Синхронизировать с БД ]'}
+                  </button>
+                )}
+                {onOpenSync && (
+                  <button
+                    type="button"
+                    onClick={onOpenSync}
+                    className="bg-cyan-400 text-black font-bold px-2 py-0.5 hover:bg-cyan-300 cursor-pointer"
+                  >
+                    [ Оффлайн и синхронизация ]
+                  </button>
+                )}
+                <PWAInstallButton />
                 {onOpenTheme && (
                   <button
                     type="button"
@@ -203,6 +238,7 @@ export function AccountsScreen({
                 {onContinue && (
                   <button
                     type="button"
+                    data-nav-autofocus="true"
                     onClick={onContinue}
                     className="bg-emerald-400 text-black font-bold px-2 py-0.5 hover:bg-emerald-300 cursor-pointer"
                   >
@@ -219,19 +255,29 @@ export function AccountsScreen({
               </div>
             </div>
           ) : (
-            <p className="text-slate-300">
-              | Выберите свою учётную запись и введите пароль для входа.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-slate-300">
+                Выберите свою учётную запись и введите пароль для входа.
+              </p>
+              {onOpenSync && (
+                <button
+                  type="button"
+                  onClick={onOpenSync}
+                  className="text-cyan-400 hover:bg-cyan-400 hover:text-black font-bold px-2 py-0.5 cursor-pointer"
+                >
+                  [ Синхронизация и офлайн-БД ]
+                </button>
+              )}
+            </div>
           )}
         </div>
 
         <AsciiBoxBottom tone="cyan" variant="double" />
       </div>
 
-      {/* Existing accounts list + Switch / Login / Admin Delete */}
       {initialized && accounts.length > 0 && (
         <div className="space-y-3">
-          <div>
+          <div className="space-y-1">
             <AsciiBoxTop title="Пользователи" tone="cyan" variant="single" />
 
             {accounts.map((acc, idx) => {
@@ -242,7 +288,6 @@ export function AccountsScreen({
 
               return (
                 <div key={acc.id} className="flex items-stretch bg-black">
-                  <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
                   <button
                     type="button"
                     onClick={() => {
@@ -288,7 +333,6 @@ export function AccountsScreen({
                       [x]
                     </button>
                   )}
-                  <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
                 </div>
               );
             })}
@@ -297,35 +341,35 @@ export function AccountsScreen({
           </div>
 
           {effectiveLoginId && effectiveLoginId !== currentAccount?.id && (
-            <div>
+            <div className="space-y-2">
               <AsciiBoxTop
                 title={`Вход: ${accounts.find((a) => a.id === effectiveLoginId)?.name || ''}`}
                 tone="emerald"
                 variant="single"
               />
-              <form onSubmit={handleLoginSubmit} className="bg-black px-2 py-2 space-y-2">
+              <form onSubmit={handleLoginSubmit} className="space-y-2">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                  <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                    <span className="text-emerald-400 select-none shrink-0">|&gt;</span>
-                    <input
-                      type="password"
-                      value={loginPassword}
-                      disabled={loginBusy}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Введите пароль..."
-                      autoComplete="current-password"
-                      className="flex-1 min-w-0 bg-[#070b10] px-2 py-1 text-slate-100 placeholder:text-slate-600 focus:outline-none caret-emerald-400"
-                    />
-                  </div>
+                  <AsciiInput
+                    type="password"
+                    value={loginPassword}
+                    disabled={loginBusy}
+                    onChange={setLoginPassword}
+                    onSubmit={() => void submitLogin()}
+                    autoFocusNav={!currentAccount}
+                    placeholder="Введите пароль..."
+                    autoComplete="current-password"
+                    tone="emerald"
+                    prefix=">"
+                  />
                   <button
                     type="submit"
                     disabled={loginBusy || !loginPassword}
-                    className="bg-emerald-400 text-black font-bold px-2 py-1 hover:bg-emerald-300 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+                    className="bg-emerald-400 text-black font-bold px-2.5 py-1 hover:bg-emerald-300 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
                   >
                     [ {loginBusy ? 'Вход...' : 'Войти'} ]
                   </button>
                 </div>
-                {loginError && <div className="text-rose-400">| [!] {loginError}</div>}
+                {loginError && <div className="text-rose-400">[!] {loginError}</div>}
               </form>
               <AsciiBoxBottom tone="emerald" variant="single" />
             </div>
@@ -333,7 +377,6 @@ export function AccountsScreen({
         </div>
       )}
 
-      {/* Admin-only (or initial setup) Add User section */}
       {canCreateUser && (
         initialized && !showCreateForm ? (
           <div>
@@ -345,109 +388,102 @@ export function AccountsScreen({
                 setNewPassword('');
                 setConfirmPassword('');
               }}
-              className="bg-purple-400 text-black font-bold px-2 py-1 hover:bg-purple-300 cursor-pointer"
+              className="bg-purple-400 text-black font-bold px-2.5 py-1 hover:bg-purple-300 cursor-pointer"
             >
               [ + Добавить пользователя ]
             </button>
           </div>
         ) : (
-          <div>
+          <div className="space-y-2.5">
             <AsciiBoxTop title="Добавить пользователя" tone="purple" variant="single" />
-            <form onSubmit={handleRegisterSubmit} className="bg-black px-2 py-2 space-y-2.5">
+            <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-slate-400 block">| Имя учётной записи:</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-purple-400 select-none">&gt;</span>
-                    <input
-                      type="text"
-                      value={newName}
-                      disabled={regBusy}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Например: Артём"
-                      className="w-full bg-[#070b10] px-2 py-1 text-slate-100 placeholder:text-slate-600 focus:outline-none caret-purple-400"
-                    />
-                  </div>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-slate-400 block">| Пароль (для входа и удаления):</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-purple-400 select-none">&gt;</span>
-                    <input
-                      type="password"
-                      value={newPassword}
-                      disabled={regBusy}
-                      onChange={(e) => {
-                        setNewPassword(e.target.value);
-                        if (regError) setRegError(null);
-                      }}
-                      placeholder="Минимум 3 символа"
-                      autoComplete="new-password"
-                      className="w-full bg-[#070b10] px-2 py-1 text-slate-100 placeholder:text-slate-600 focus:outline-none caret-purple-400"
-                    />
-                  </div>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-slate-400 block">| Подтверждение пароля:</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-purple-400 select-none">&gt;</span>
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      disabled={regBusy}
-                      onChange={(e) => {
-                        setConfirmPassword(e.target.value);
-                        if (regError) setRegError(null);
-                      }}
-                      placeholder="Повторите пароль"
-                      autoComplete="new-password"
-                      className="w-full bg-[#070b10] px-2 py-1 text-slate-100 placeholder:text-slate-600 focus:outline-none caret-purple-400"
-                    />
-                  </div>
-                </label>
+                <div className="space-y-1 sm:col-span-2">
+                  <div className="text-slate-400">Имя учётной записи:</div>
+                  <AsciiInput
+                    value={newName}
+                    disabled={regBusy}
+                    onChange={setNewName}
+                    autoFocusNav={!initialized}
+                    placeholder="Например: Артём"
+                    tone="purple"
+                    prefix=">"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-slate-400">Пароль (для входа и удаления):</div>
+                  <AsciiInput
+                    type="password"
+                    value={newPassword}
+                    disabled={regBusy}
+                    onChange={(val) => {
+                      setNewPassword(val);
+                      if (regError) setRegError(null);
+                    }}
+                    placeholder="Минимум 3 символа"
+                    autoComplete="new-password"
+                    tone="purple"
+                    prefix=">"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-slate-400">Подтверждение пароля:</div>
+                  <AsciiInput
+                    type="password"
+                    value={confirmPassword}
+                    disabled={regBusy}
+                    onChange={(val) => {
+                      setConfirmPassword(val);
+                      if (regError) setRegError(null);
+                    }}
+                    onSubmit={() => void submitRegister()}
+                    placeholder="Повторите пароль"
+                    autoComplete="new-password"
+                    tone="purple"
+                    prefix=">"
+                  />
+                </div>
               </div>
 
               {passwordsMismatch && (
-                <div className="text-rose-400">| [!] Пароли не совпадают.</div>
+                <div className="text-rose-400">[!] Пароли не совпадают.</div>
               )}
               {passwordsMatch && (
-                <div className="text-emerald-400">| [OK] Пароли совпадают.</div>
+                <div className="text-emerald-400">[OK] Пароли совпадают.</div>
               )}
 
               {isAdmin && (
-                <div className="flex flex-wrap items-center gap-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-400">| Роль:</span>
-                    <button
-                      type="button"
-                      onClick={() => setNewRole('user')}
-                      className={`px-1.5 py-0.5 cursor-pointer ${
-                        newRole === 'user'
-                          ? 'bg-purple-400 text-black font-bold'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {newRole === 'user' ? '(o) ' : '( ) '}Пользователь
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNewRole('admin')}
-                      className={`px-1.5 py-0.5 cursor-pointer ${
-                        newRole === 'admin'
-                          ? 'bg-emerald-400 text-black font-bold'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {newRole === 'admin' ? '(o) ' : '( ) '}Админ
-                    </button>
-                  </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-slate-400">Роль:</span>
+                  <button
+                    type="button"
+                    onClick={() => setNewRole('user')}
+                    className={`px-1.5 py-0.5 cursor-pointer ${
+                      newRole === 'user'
+                        ? 'bg-purple-400 text-black font-bold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {newRole === 'user' ? '(o) ' : '( ) '}Пользователь
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewRole('admin')}
+                    className={`px-1.5 py-0.5 cursor-pointer ${
+                      newRole === 'admin'
+                        ? 'bg-emerald-400 text-black font-bold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {newRole === 'admin' ? '(o) ' : '( ) '}Админ
+                  </button>
                 </div>
               )}
 
               {isAdmin && initialized && catalogSubjects.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-slate-400">| Назначенные курсы для пользователя:</div>
-                  <div className="flex flex-wrap gap-1.5 pl-2">
+                  <div className="text-slate-400">Назначенные курсы для пользователя:</div>
+                  <div className="flex flex-wrap gap-1.5">
                     {catalogSubjects.map((subj) => {
                       const checked = effectiveAssignedIds.includes(subj.id);
                       return (
@@ -470,7 +506,7 @@ export function AccountsScreen({
                 </div>
               )}
 
-              {regError && <div className="text-rose-400">| [!] {regError}</div>}
+              {regError && <div className="text-rose-400">[!] {regError}</div>}
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -481,7 +517,7 @@ export function AccountsScreen({
                     newPassword.length < 3 ||
                     newPassword !== confirmPassword
                   }
-                  className="bg-purple-400 text-black font-bold px-2 py-1 hover:bg-purple-300 disabled:opacity-40 cursor-pointer"
+                  className="bg-purple-400 text-black font-bold px-2.5 py-1 hover:bg-purple-300 disabled:opacity-40 cursor-pointer"
                 >
                   [ {regBusy ? 'Создание...' : 'Создать учётку и войти'} ]
                 </button>

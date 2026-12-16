@@ -19,8 +19,13 @@ import { CourseDraftBuilder, type AnyDraft, type DraftKind } from './CourseDraft
 interface AdminCourseStudioProps {
   accounts: AccountProfile[];
   connection: ConnectionSettings;
+  hasLocalCourseEdits: boolean;
+  pushingCourses: boolean;
+  syncMessage: string | null;
+  syncError: string | null;
   apiFetch: <T>(url: string, options?: RequestInit) => Promise<T>;
   onUpdatedCatalog: (catalog: KnowledgeBase, nextAccounts?: AccountProfile[]) => void;
+  onPushCoursesToCloud: () => Promise<void>;
   onRequestDeleteSharedItem: (params: {
     kind: 'subject' | 'lesson' | 'task';
     id: string;
@@ -36,8 +41,13 @@ type StudioLevel = 'students' | 'subjects' | 'topics' | 'tasks';
 export function AdminCourseStudio({
   accounts,
   connection,
+  hasLocalCourseEdits,
+  pushingCourses,
+  syncMessage,
+  syncError,
   apiFetch,
   onUpdatedCatalog,
+  onPushCoursesToCloud,
   onRequestDeleteSharedItem,
   onBack,
 }: AdminCourseStudioProps) {
@@ -131,7 +141,10 @@ export function AdminCourseStudio({
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          Boolean(target.closest('[data-tui-editing="true"]')));
       if (isTyping) return;
       e.preventDefault();
       onRequestDeleteSharedItem({
@@ -237,13 +250,32 @@ export function AdminCourseStudio({
             ) : null
           )}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasLocalCourseEdits && (
+            <span className="text-amber-300 font-bold">[есть локальные правки]</span>
+          )}
+          <button
+            type="button"
+            disabled={pushingCourses}
+            onClick={() => void onPushCoursesToCloud()}
+            className={`font-bold px-2 py-0.5 disabled:opacity-40 cursor-pointer ${
+              hasLocalCourseEdits
+                ? 'bg-amber-400 text-black hover:bg-amber-300'
+                : 'bg-emerald-950 text-emerald-300 hover:bg-emerald-400 hover:text-black'
+            }`}
+          >
+            {pushingCourses ? '[ Выгрузка в БД... ]' : '[ Отправить в удалённую БД ]'}
+          </button>
+        </div>
       </div>
+
+      {syncMessage && <div className="text-emerald-400">[+] {syncMessage}</div>}
+      {syncError && <div className="text-rose-400">[!] {syncError}</div>}
 
       <div>
         <AsciiBoxTop title="УПРАВЛЕНИЕ И НАЗНАЧЕНИЕ КУРСОВ" tone="cyan" variant="double" />
-        <div className="bg-black px-2 py-1.5 text-slate-300 space-y-1">
+        <div className="bg-black py-1 text-slate-300 space-y-1">
           <div>
-            |{' '}
             {level === 'students' &&
               'Все курсы едины для всех пользователей. Выберите ученика, чтобы назначить ему курсы, или откройте общий каталог.'}
             {level === 'subjects' &&
@@ -283,26 +315,25 @@ export function AdminCourseStudio({
 
           <div>
             <AsciiBoxTop title="Назначение курсов ученикам" tone="cyan" variant="single" />
-            {accounts.map((acc, idx) => (
-              <div key={acc.id} className="flex items-stretch bg-black">
-                <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
+            <div className="space-y-0.5">
+              {accounts.map((acc, idx) => (
                 <button
+                  key={acc.id}
                   type="button"
                   onClick={() => openStudent(acc)}
-                  className="flex-1 min-w-0 text-left px-2 py-1 flex items-center justify-between gap-2 text-slate-200 hover:bg-cyan-400 hover:text-black cursor-pointer"
+                  className="w-full text-left px-2 py-1 flex items-center justify-between gap-2 bg-black text-slate-200 hover:bg-cyan-400 hover:text-black cursor-pointer"
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <span className="tabular-nums opacity-80">{idx + 1}.</span>
                     <span className="font-bold truncate">{acc.name}</span>
                   </span>
                   <span className="text-[11px] shrink-0">
-                    [курсов: {acc.assignedSubjectIds ? acc.assignedSubjectIds.length : 'все'} |{' '}
+                    [курсов: {acc.assignedSubjectIds ? acc.assignedSubjectIds.length : 'все'} /{' '}
                     {acc.role === 'admin' ? 'Админ' : 'Пользователь'}]
                   </span>
                 </button>
-                <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
-              </div>
-            ))}
+              ))}
+            </div>
             <AsciiBoxBottom tone="cyan" variant="single" />
           </div>
         </div>
@@ -340,7 +371,6 @@ export function AdminCourseStudio({
                   onMouseLeave={() => setHoveredDelete(null)}
                   className="flex items-stretch bg-black"
                 >
-                  <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
                   {!globalMode && selectedStudent && (
                     <button
                       type="button"
@@ -403,7 +433,6 @@ export function AdminCourseStudio({
                   >
                     [x]
                   </button>
-                  <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
                 </div>
               );
             })}
@@ -468,8 +497,8 @@ export function AdminCourseStudio({
           {sortedTopics.length === 0 ? (
             <div>
               <AsciiBoxTop title={`Темы курса | ${activeSubject.name}`} tone="slate" variant="single" />
-              <div className="px-2 py-2 text-slate-400">
-                | В курсе "{activeSubject.name}" пока нет тем. Нажмите [+ Добавить новые темы], чтобы создать план курса.
+              <div className="py-2 text-slate-400">
+                В курсе "{activeSubject.name}" пока нет тем. Нажмите [+ Добавить новые темы], чтобы создать план курса.
               </div>
               <AsciiBoxBottom tone="slate" variant="single" />
             </div>
@@ -496,7 +525,6 @@ export function AdminCourseStudio({
                     onMouseLeave={() => setHoveredDelete(null)}
                     className="flex items-stretch bg-black"
                   >
-                    <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -535,7 +563,6 @@ export function AdminCourseStudio({
                     >
                       [x]
                     </button>
-                    <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
                   </div>
                 );
               })}
@@ -598,8 +625,8 @@ export function AdminCourseStudio({
           {topicTasks.length === 0 ? (
             <div>
               <AsciiBoxTop title="Задачи темы" tone="slate" variant="single" />
-              <div className="px-2 py-2 text-slate-400">
-                | По теме "{activeLesson.title}" задач пока нет. Нажмите [+ Добавить новые задачи].
+              <div className="py-2 text-slate-400">
+                По теме "{activeLesson.title}" задач пока нет. Нажмите [+ Добавить новые задачи].
               </div>
               <AsciiBoxBottom tone="slate" variant="single" />
             </div>
@@ -622,7 +649,6 @@ export function AdminCourseStudio({
                     onMouseLeave={() => setHoveredDelete(null)}
                     className="flex items-stretch bg-black"
                   >
-                    <span className="text-purple-400 select-none shrink-0 flex items-center">|</span>
                     <div className="flex-1 min-w-0 px-2 py-1 flex items-center justify-between gap-2 text-slate-200">
                       <span className="flex items-center gap-2 min-w-0 flex-1">
                         <span className="tabular-nums opacity-80">{idx + 1}.</span>
@@ -653,7 +679,6 @@ export function AdminCourseStudio({
                     >
                       [x]
                     </button>
-                    <span className="text-purple-400 select-none shrink-0 flex items-center">|</span>
                   </div>
                 );
               })}

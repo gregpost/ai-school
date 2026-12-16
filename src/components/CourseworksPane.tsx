@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useMemo, useState } from 'react';
 import { getSubjectTag } from '../subjects';
 import type {
   AccountProfile,
@@ -8,6 +8,7 @@ import type {
   SubjectDefinition,
 } from '../types';
 import { AsciiBoxBottom, AsciiBoxTop, AsciiSpinner } from './AsciiBox';
+import { AsciiInput, AsciiSelect, AsciiTextarea } from './AsciiField';
 
 interface CourseworksPaneProps {
   currentAccount: AccountProfile;
@@ -68,6 +69,15 @@ const LANGUAGE_TEMPLATES: Record<string, { ext: string; entry: string; code: str
   },
 };
 
+const LANGUAGE_OPTIONS = [
+  { value: 'python', label: 'Python' },
+  { value: 'c', label: 'C (Embedded)' },
+  { value: 'cpp', label: 'C++' },
+  { value: 'bash', label: 'Bash / Linux Shell' },
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'typescript', label: 'TypeScript' },
+];
+
 function getStatusLabel(status: CourseworkStatus): string {
   if (status === 'in_progress') return 'В работе';
   if (status === 'submitted') return 'На проверке';
@@ -123,6 +133,14 @@ export function CourseworksPane({
     comments: string;
     scoreHint: string;
   } | null>(null);
+
+  const subjectOptions = useMemo(
+    () => [
+      { value: 'general', label: 'Общий проект' },
+      ...subjects.map((s) => ({ value: s.id, label: `[${s.tag}] ${s.name}` })),
+    ],
+    [subjects]
+  );
 
   const visibleCourseworks = useMemo(() => {
     if (!isAdmin) {
@@ -244,21 +262,6 @@ export function CourseworksPane({
     setSaveNotice(null);
   };
 
-  const handleCodeTab = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== 'Tab' || !currentFile) return;
-    e.preventDefault();
-    const target = e.currentTarget;
-    const start = target.selectionStart;
-    const end = target.selectionEnd;
-    const val = currentFile.code;
-    const next = val.slice(0, start) + '    ' + val.slice(end);
-    updateCurrentFile({ code: next });
-    window.requestAnimationFrame(() => {
-      target.selectionStart = start + 4;
-      target.selectionEnd = start + 4;
-    });
-  };
-
   const handleSave = async (nextStatus?: CourseworkStatus) => {
     if (!draft || saveBusy) return;
     setSaveBusy(true);
@@ -366,7 +369,7 @@ export function CourseworksPane({
           </button>
           <div className="flex items-center gap-2 text-slate-400">
             <span>Ученик: <span className="text-emerald-400 font-bold">{ownerName}</span></span>
-            <span>|</span>
+            <span>/</span>
             <span className="text-amber-300">[{getStatusLabel(draft.status)}]</span>
             {draft.grade && <span className="text-emerald-300">[Оценка: {draft.grade}]</span>}
           </div>
@@ -374,58 +377,50 @@ export function CourseworksPane({
 
         <div>
           <AsciiBoxTop title={`КУРСОВОЙ ПРОЕКТ: ${draft.title}`} tone="cyan" variant="double" />
-          <div className="bg-black px-2 py-2 space-y-2.5">
+          <div className="bg-black py-1.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-              <span>| Курс: {getCourseLabel(draft.subjectId)} | Язык: {draft.language}</span>
-              <span>| Точка входа: {draft.entryFile}</span>
+              <span>Курс: {getCourseLabel(draft.subjectId)} / Язык: {draft.language}</span>
+              <span>Точка входа: {draft.entryFile}</span>
             </div>
 
             {isLockedForStudent && (
               <div className="text-emerald-400 text-xs">
-                | [OK] Проект проверен и зафиксирован. При необходимости нового варианта создайте новый проект.
+                [OK] Проект проверен и зафиксирован. При необходимости нового варианта создайте новый проект.
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Название проекта:</span>
-                <input
-                  type="text"
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <div className="text-slate-400">Название проекта:</div>
+                <AsciiInput
                   value={draft.title}
                   disabled={!canEditCode}
-                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                  className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none disabled:opacity-60"
+                  onChange={(v) => setDraft({ ...draft, title: v })}
+                  placeholder="Название проекта..."
                 />
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Привязка к курсу:</span>
-                <select
+              </div>
+              <div className="space-y-1">
+                <div className="text-slate-400">Привязка к курсу:</div>
+                <AsciiSelect
                   value={draft.subjectId}
                   disabled={!canEditCode}
-                  onChange={(e) => setDraft({ ...draft, subjectId: e.target.value })}
-                  className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none disabled:opacity-60"
-                >
-                  <option value="general">Общий проект</option>
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      [{s.tag}] {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={subjectOptions}
+                  onChange={(v) => setDraft({ ...draft, subjectId: v })}
+                />
+              </div>
             </div>
 
-            <label className="space-y-1 block">
-              <span className="text-slate-400 block">| Описание и цель курсовой работы:</span>
-              <textarea
+            <div className="space-y-1">
+              <div className="text-slate-400">Описание и цель курсовой работы:</div>
+              <AsciiTextarea
                 rows={2}
                 value={draft.description}
                 disabled={!canEditCode}
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                onChange={(v) => setDraft({ ...draft, description: v })}
                 placeholder="Кратко опишите задачу, архитектуру и как запускать проект..."
-                className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none disabled:opacity-60 resize-y"
+                tone="cyan"
               />
-            </label>
+            </div>
           </div>
           <AsciiBoxBottom tone="cyan" variant="double" />
         </div>
@@ -437,7 +432,7 @@ export function CourseworksPane({
             tone="emerald"
             variant="single"
           />
-          <div className="bg-black px-2 py-2 space-y-2">
+          <div className="bg-black py-1.5 space-y-2">
             {/* File Tabs */}
             <div className="flex flex-wrap items-center gap-1.5">
               {draft.files.map((file, idx) => {
@@ -482,13 +477,12 @@ export function CourseworksPane({
 
             {showAddFile && canEditCode && (
               <div className="flex flex-wrap items-center gap-2 bg-[#070b10] p-2">
-                <span className="text-purple-400">&gt;</span>
-                <input
-                  type="text"
+                <AsciiInput
                   value={newFileName}
-                  onChange={(e) => setNewFileName(e.target.value)}
+                  onChange={setNewFileName}
+                  onSubmit={handleAddFile}
                   placeholder="Например: utils.py или sensor.c"
-                  className="flex-1 min-w-[16ch] bg-black px-2 py-1 text-slate-100 focus:outline-none"
+                  tone="purple"
                 />
                 <button
                   type="button"
@@ -505,13 +499,12 @@ export function CourseworksPane({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-slate-400">Файл:</span>
-                    <input
-                      type="text"
+                    <AsciiInput
                       value={currentFile.filename}
                       disabled={!canEditCode}
-                      onChange={(e) => {
+                      widthClass="w-[24ch]"
+                      onChange={(nextName) => {
                         const prevName = currentFile.filename;
-                        const nextName = e.target.value;
                         setDraft({
                           ...draft,
                           entryFile: draft.entryFile === prevName ? nextName : draft.entryFile,
@@ -520,14 +513,14 @@ export function CourseworksPane({
                           ),
                         });
                       }}
-                      className="bg-[#070b10] px-2 py-0.5 text-slate-100 w-[22ch] focus:outline-none disabled:opacity-60"
+                      placeholder="Имя файла"
                     />
-                    <input
-                      type="text"
+                    <AsciiInput
                       value={currentFile.language}
                       disabled={!canEditCode}
-                      onChange={(e) => updateCurrentFile({ language: e.target.value })}
-                      className="bg-[#070b10] px-2 py-0.5 text-cyan-300 w-[12ch] focus:outline-none disabled:opacity-60"
+                      widthClass="w-[15ch]"
+                      onChange={(lang) => updateCurrentFile({ language: lang })}
+                      placeholder="Язык"
                     />
                     {canEditCode && draft.entryFile !== currentFile.filename && (
                       <button
@@ -541,7 +534,7 @@ export function CourseworksPane({
                   </div>
                   <div className="flex items-center gap-2 text-slate-400">
                     <span>
-                      строк: {currentFile.code.split('\n').length} | симв: {currentFile.code.length}
+                      строк: {currentFile.code.split('\n').length} / симв: {currentFile.code.length}
                     </span>
                     <button
                       type="button"
@@ -553,33 +546,35 @@ export function CourseworksPane({
                   </div>
                 </div>
 
-                <textarea
-                  rows={16}
-                  spellCheck={false}
+                {/* Code Block Frame preserved intentionally for source code editor */}
+                <AsciiTextarea
+                  rows={14}
+                  codeFrame={true}
+                  filename={currentFile.filename}
+                  language={currentFile.language}
+                  onTabIndent={true}
                   value={currentFile.code}
                   disabled={!canEditCode}
-                  onKeyDown={handleCodeTab}
-                  onChange={(e) => updateCurrentFile({ code: e.target.value })}
+                  onChange={(code) => updateCurrentFile({ code })}
                   placeholder="// Введите программный код курсового проекта..."
-                  className="w-full bg-[#070b10] p-2.5 text-slate-100 font-mono text-xs sm:text-[13px] leading-relaxed focus:outline-none caret-emerald-400 disabled:opacity-75 resize-y"
                 />
               </div>
             )}
 
-            <label className="space-y-1 block">
-              <span className="text-slate-400 block">| Комментарий ученика к коду:</span>
-              <textarea
+            <div className="space-y-1">
+              <div className="text-slate-400">Комментарий ученика к коду:</div>
+              <AsciiTextarea
                 rows={2}
                 value={draft.studentNotes}
                 disabled={!canEditCode}
-                onChange={(e) => setDraft({ ...draft, studentNotes: e.target.value })}
+                onChange={(v) => setDraft({ ...draft, studentNotes: v })}
                 placeholder="Что уже реализовано, какие есть вопросы к преподавателю..."
-                className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none disabled:opacity-60 resize-y"
+                tone="emerald"
               />
-            </label>
+            </div>
 
-            {saveError && <div className="text-rose-400">| [!] {saveError}</div>}
-            {saveNotice && <div className="text-emerald-400">| {saveNotice}</div>}
+            {saveError && <div className="text-rose-400">[!] {saveError}</div>}
+            {saveNotice && <div className="text-emerald-400">{saveNotice}</div>}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -666,10 +661,10 @@ export function CourseworksPane({
         {aiFeedback && (
           <div>
             <AsciiBoxTop title="ИИ-РЕВЬЮ КУРСОВОГО ПРОЕКТА" tone="purple" variant="single" />
-            <div className="bg-black px-2 py-2 space-y-1.5 text-slate-200">
-              <div className="text-purple-300 font-bold">| Вывод: {aiFeedback.verdict}</div>
+            <div className="bg-black py-1.5 space-y-1.5 text-slate-200">
+              <div className="text-purple-300 font-bold">Вывод: {aiFeedback.verdict}</div>
               {aiFeedback.scoreHint && (
-                <div className="text-amber-300">| Рекомендация: {aiFeedback.scoreHint}</div>
+                <div className="text-amber-300">Рекомендация: {aiFeedback.scoreHint}</div>
               )}
               <div className="whitespace-pre-wrap text-slate-300">{aiFeedback.comments}</div>
             </div>
@@ -677,35 +672,34 @@ export function CourseworksPane({
           </div>
         )}
 
-        {/* Teacher Review Box (read-only for student, editable by admin) */}
+        {/* Teacher Review */}
         {(isAdmin || draft.teacherComment || draft.grade) && (
           <div>
             <AsciiBoxTop title="ПРОВЕРКА ПРЕПОДАВАТЕЛЯ" tone="amber" variant="single" />
-            <div className="bg-black px-2 py-2 space-y-2">
+            <div className="bg-black py-1.5 space-y-2">
               {isAdmin && onReviewCoursework ? (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <label className="space-y-1">
-                      <span className="text-slate-400 block">| Оценка / статус зачёта:</span>
-                      <input
-                        type="text"
+                    <div className="space-y-1">
+                      <div className="text-slate-400">Оценка / статус зачёта:</div>
+                      <AsciiInput
                         value={reviewGrade}
-                        onChange={(e) => setReviewGrade(e.target.value)}
+                        onChange={setReviewGrade}
                         placeholder="Например: 5 (Отлично) или Зачёт"
-                        className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none"
+                        tone="amber"
                       />
-                    </label>
+                    </div>
                   </div>
-                  <label className="space-y-1 block">
-                    <span className="text-slate-400 block">| Замечания и отзыв:</span>
-                    <textarea
+                  <div className="space-y-1">
+                    <div className="text-slate-400">Замечания и отзыв:</div>
+                    <AsciiTextarea
                       rows={3}
                       value={reviewComment}
-                      onChange={(e) => setReviewComment(e.target.value)}
+                      onChange={setReviewComment}
                       placeholder="Разбор сильных сторон и рекомендации по доработке..."
-                      className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none resize-y"
+                      tone="amber"
                     />
-                  </label>
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -728,11 +722,11 @@ export function CourseworksPane({
               ) : (
                 <div className="space-y-1">
                   {draft.grade && (
-                    <div className="text-emerald-400 font-bold">| Оценка: {draft.grade}</div>
+                    <div className="text-emerald-400 font-bold">Оценка: {draft.grade}</div>
                   )}
                   {draft.teacherComment && (
                     <div className="text-slate-200 whitespace-pre-wrap">
-                      | Комментарий: {draft.teacherComment}
+                      Комментарий: {draft.teacherComment}
                     </div>
                   )}
                 </div>
@@ -767,13 +761,13 @@ export function CourseworksPane({
 
       <div>
         <AsciiBoxTop title="КУРСОВЫЕ ПРОЕКТЫ С КОДОМ" tone="cyan" variant="double" />
-        <div className="bg-black px-2 py-2 space-y-2">
+        <div className="bg-black py-1.5 space-y-2">
           <div className="text-slate-300">
-            | Хранение исходного кода, многофайловых проектов и отзывов для каждого ученика в облачной БД.
+            Хранение исходного кода, многофайловых проектов и отзывов для каждого ученика.
           </div>
           {isAdmin && (
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-slate-400">| Ученик:</span>
+              <span className="text-slate-400">Ученик:</span>
               <button
                 type="button"
                 onClick={() => setStudentFilter('all')}
@@ -812,82 +806,70 @@ export function CourseworksPane({
       {showCreate && (
         <div>
           <AsciiBoxTop title="НОВЫЙ КУРСОВОЙ ПРОЕКТ" tone="purple" variant="single" />
-          <div className="bg-black px-2 py-2 space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Название курсовой:</span>
-                <input
-                  type="text"
+          <div className="bg-black py-1.5 space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <div className="text-slate-400">Название курсовой:</div>
+                <AsciiInput
                   value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
+                  onChange={setNewTitle}
                   placeholder="Например: Сетевой сканер портов"
-                  className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none"
+                  tone="purple"
                 />
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Курс обучения:</span>
-                <select
+              </div>
+              <div className="space-y-1">
+                <div className="text-slate-400">Курс обучения:</div>
+                <AsciiSelect
                   value={newSubjectId}
-                  onChange={(e) => setNewSubjectId(e.target.value)}
-                  className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none"
-                >
-                  <option value="general">Общий проект</option>
-                  {subjects.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      [{s.tag}] {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Язык программирования:</span>
-                <select
-                  value={newLanguage}
-                  onChange={(e) => handleLanguageChange(e.target.value)}
-                  className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none"
-                >
-                  <option value="python">Python</option>
-                  <option value="c">C (Embedded)</option>
-                  <option value="cpp">C++</option>
-                  <option value="bash">Bash / Linux Shell</option>
-                  <option value="javascript">JavaScript</option>
-                  <option value="typescript">TypeScript</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Главный файл:</span>
-                <input
-                  type="text"
-                  value={newEntryFile}
-                  onChange={(e) => setNewEntryFile(e.target.value)}
-                  className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none"
+                  options={subjectOptions}
+                  onChange={setNewSubjectId}
                 />
-              </label>
+              </div>
+              <div className="space-y-1">
+                <div className="text-slate-400">Язык программирования:</div>
+                <AsciiSelect
+                  value={newLanguage}
+                  options={LANGUAGE_OPTIONS}
+                  onChange={handleLanguageChange}
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="text-slate-400">Главный файл:</div>
+                <AsciiInput
+                  value={newEntryFile}
+                  onChange={setNewEntryFile}
+                  placeholder="main.py"
+                  tone="cyan"
+                />
+              </div>
             </div>
 
-            <label className="space-y-1 block">
-              <span className="text-slate-400 block">| Описание задачи:</span>
-              <textarea
+            <div className="space-y-1">
+              <div className="text-slate-400">Описание задачи:</div>
+              <AsciiTextarea
                 rows={2}
                 value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
+                onChange={setNewDescription}
                 placeholder="Что делает программа, входные и выходные данные..."
-                className="w-full bg-[#070b10] px-2 py-1 text-slate-100 focus:outline-none resize-y"
+                tone="purple"
               />
-            </label>
+            </div>
 
-            <label className="space-y-1 block">
-              <span className="text-slate-400 block">| Начальный код ({newEntryFile}):</span>
-              <textarea
+            <div className="space-y-1">
+              <div className="text-slate-400">Начальный код ({newEntryFile}):</div>
+              <AsciiTextarea
                 rows={6}
-                spellCheck={false}
+                codeFrame={true}
+                filename={newEntryFile || 'main'}
+                language={newLanguage}
+                onTabIndent={true}
                 value={newInitialCode}
-                onChange={(e) => setNewInitialCode(e.target.value)}
-                className="w-full bg-[#070b10] p-2 text-slate-100 font-mono text-xs focus:outline-none resize-y"
+                onChange={setNewInitialCode}
+                placeholder="// Начальный код..."
               />
-            </label>
+            </div>
 
-            {createError && <div className="text-rose-400">| [!] {createError}</div>}
+            {createError && <div className="text-rose-400">[!] {createError}</div>}
 
             <div className="flex items-center gap-2">
               <button
@@ -896,7 +878,7 @@ export function CourseworksPane({
                 onClick={() => void handleCreateSubmit()}
                 className="bg-purple-400 text-black font-bold px-2.5 py-1 hover:bg-purple-300 disabled:opacity-40 cursor-pointer"
               >
-                [ {createBusy ? 'Создание...' : 'Создать курсовую в БД'} ]
+                [ {createBusy ? 'Создание...' : 'Создать курсовую'} ]
               </button>
               <button
                 type="button"
@@ -914,55 +896,52 @@ export function CourseworksPane({
       <div>
         <AsciiBoxTop title={`СПИСОК ПРОЕКТОВ (${visibleCourseworks.length})`} tone="emerald" variant="single" />
         {loading ? (
-          <div className="bg-black px-2 py-3 text-cyan-300">
+          <div className="bg-black py-3 text-cyan-300">
             <AsciiSpinner /> Загрузка курсовых из базы данных...
           </div>
         ) : visibleCourseworks.length === 0 ? (
-          <div className="bg-black px-2 py-3 text-slate-400 space-y-1">
-            <div>| Курсовых проектов пока нет.</div>
-            <div>| Нажмите [ + Новая курсовая ], чтобы создать первый проект и сохранить код в БД.</div>
+          <div className="bg-black py-3 text-slate-400 space-y-1">
+            <div>Курсовых проектов пока нет.</div>
+            <div>Нажмите [ + Новая курсовая ], чтобы создать первый проект.</div>
           </div>
         ) : (
-          <div className="bg-black">
+          <div className="bg-black space-y-0.5">
             {visibleCourseworks.map((cw, idx) => (
-              <div key={cw.id} className="flex items-stretch">
-                <span className="text-emerald-400 select-none shrink-0 flex items-center">|</span>
-                <button
-                  type="button"
-                  onClick={() => openProjectEditor(cw)}
-                  className="flex-1 min-w-0 text-left px-2 py-1.5 flex flex-wrap items-center justify-between gap-2 text-slate-200 hover:bg-[#0c141d] cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="text-cyan-400 tabular-nums shrink-0">{idx + 1}.</span>
-                    <span className="text-amber-300 shrink-0">
-                      [{cw.subjectId === 'general' ? 'ОБЩ' : getSubjectTag(cw.subjectId, subjects)}]
-                    </span>
-                    <span className="font-bold truncate">{cw.title}</span>
-                    {isAdmin && (
-                      <span className="text-emerald-400 text-[11px] shrink-0">
-                        ({getAccountName(cw.studentId)})
-                      </span>
-                    )}
+              <button
+                key={cw.id}
+                type="button"
+                onClick={() => openProjectEditor(cw)}
+                className="w-full text-left px-2 py-1.5 flex flex-wrap items-center justify-between gap-2 text-slate-200 hover:bg-[#0c141d] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <span className="text-cyan-400 tabular-nums shrink-0">{idx + 1}.</span>
+                  <span className="text-amber-300 shrink-0">
+                    [{cw.subjectId === 'general' ? 'ОБЩ' : getSubjectTag(cw.subjectId, subjects)}]
                   </span>
-                  <span className="flex items-center gap-2 text-[11px] shrink-0">
-                    <span className="text-slate-400">[{cw.language}]</span>
-                    <span className="text-slate-400">[файлов: {cw.files.length}]</span>
-                    <span
-                      className={
-                        cw.status === 'reviewed'
-                          ? 'text-emerald-400 font-bold'
-                          : cw.status === 'submitted'
-                            ? 'text-cyan-300 font-bold'
-                            : 'text-amber-300'
-                      }
-                    >
-                      [{getStatusLabel(cw.status)}
-                      {cw.grade ? `: ${cw.grade}` : ''}]
+                  <span className="font-bold truncate">{cw.title}</span>
+                  {isAdmin && (
+                    <span className="text-emerald-400 text-[11px] shrink-0">
+                      ({getAccountName(cw.studentId)})
                     </span>
+                  )}
+                </span>
+                <span className="flex items-center gap-2 text-[11px] shrink-0">
+                  <span className="text-slate-400">[{cw.language}]</span>
+                  <span className="text-slate-400">[файлов: {cw.files.length}]</span>
+                  <span
+                    className={
+                      cw.status === 'reviewed'
+                        ? 'text-emerald-400 font-bold'
+                        : cw.status === 'submitted'
+                          ? 'text-cyan-300 font-bold'
+                          : 'text-amber-300'
+                    }
+                  >
+                    [{getStatusLabel(cw.status)}
+                    {cw.grade ? `: ${cw.grade}` : ''}]
                   </span>
-                </button>
-                <span className="text-emerald-400 select-none shrink-0 flex items-center">|</span>
-              </div>
+                </span>
+              </button>
             ))}
           </div>
         )}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
   ConnectionSettings,
+  ConnectionUpdatePayload,
   CustomDialect,
   ProviderId,
   ProviderInfo,
@@ -8,12 +9,13 @@ import type {
 } from '../types';
 import { AdaptiveMenuLabel, useIsNarrowByChars } from './AdaptiveMenuLabel';
 import { AsciiBoxBottom, AsciiBoxTop } from './AsciiBox';
+import { AsciiInput, AsciiSelect } from './AsciiField';
 
 interface ConnectionMenuProps {
   settings: ConnectionSettings;
   providers: ProviderInfo[];
-  onSaveSettings: (next: ConnectionSettings) => Promise<void>;
-  onTestConnection: (next: ConnectionSettings) => Promise<{ ok: boolean; message: string; latencyMs?: number }>;
+  onSaveSettings: (next: ConnectionUpdatePayload) => Promise<void>;
+  onTestConnection: (next: ConnectionUpdatePayload) => Promise<{ ok: boolean; message: string; latencyMs?: number }>;
   onClose: () => void;
 }
 
@@ -32,7 +34,10 @@ export function ConnectionMenu({
   onClose,
 }: ConnectionMenuProps) {
   const [draft, setDraft] = useState<ConnectionSettings>(settings);
+  const [groqApiKey, setGroqApiKey] = useState('');
+  const [showGroqKey, setShowGroqKey] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [clearingKey, setClearingKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string; latencyMs?: number } | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -53,11 +58,19 @@ export function ConnectionMenu({
     setSaveMessage(null);
   };
 
+  const buildPayload = (): ConnectionUpdatePayload => ({
+    ...draft,
+    ...(groqApiKey.trim() ? { groqApiKey: groqApiKey.trim() } : {}),
+  });
+
   const handleSave = async () => {
     setSaving(true);
     setSaveMessage(null);
+    setTestResult(null);
     try {
-      await onSaveSettings(draft);
+      await onSaveSettings(buildPayload());
+      setGroqApiKey('');
+      setShowGroqKey(false);
       setSaveMessage('Настройки подключения сохранены и применены.');
     } catch (err) {
       setTestResult({
@@ -69,16 +82,40 @@ export function ConnectionMenu({
     }
   };
 
+  const handleClearGroqKey = async () => {
+    setClearingKey(true);
+    setSaveMessage(null);
+    setTestResult(null);
+    try {
+      await onSaveSettings({ ...draft, clearGroqApiKey: true });
+      setGroqApiKey('');
+      setSaveMessage('Серверный ключ Groq удалён.');
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Не удалось удалить ключ Groq',
+      });
+    } finally {
+      setClearingKey(false);
+    }
+  };
+
   const handleTest = async () => {
     setTesting(true);
     setTestResult(null);
     try {
-      const result = await onTestConnection(draft);
+      const result = await onTestConnection(buildPayload());
       setTestResult(result);
     } finally {
       setTesting(false);
     }
   };
+
+  const groqDetail = groqProvider?.configured
+    ? groqProvider.maskedKey
+      ? `ключ ${groqProvider.maskedKey}`
+      : 'ключ задан'
+    : 'нужен ключ Groq';
 
   const providerRows: Array<{ id: ProviderId; title: string; shortTitle: string; detail: string }> = [
     {
@@ -91,7 +128,7 @@ export function ConnectionMenu({
       id: 'groq',
       title: `Groq Cloud (LPU API | ${draft.groqModel})`,
       shortTitle: 'Groq Cloud',
-      detail: groqProvider?.configured ? 'GROQ_API_KEY задан' : 'нужен GROQ_API_KEY',
+      detail: groqDetail,
     },
     {
       id: 'custom',
@@ -101,8 +138,13 @@ export function ConnectionMenu({
     },
   ];
 
+  const groqModelOptions = [
+    ...GROQ_PRESET_MODELS.map((m) => ({ value: m, label: m })),
+    { value: '__custom', label: 'Другая модель (ввести вручную)' },
+  ];
+
   return (
-    <div ref={containerRef} className="relative space-y-4 font-mono text-xs sm:text-[13px]">
+    <div ref={containerRef} className="relative space-y-5 font-mono text-xs sm:text-[13px]">
       <span
         ref={measureRef}
         aria-hidden="true"
@@ -115,176 +157,197 @@ export function ConnectionMenu({
         <button
           type="button"
           onClick={onClose}
-          className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1 cursor-pointer"
+          className="text-cyan-400 hover:bg-cyan-400 hover:text-black px-1.5 py-0.5 cursor-pointer"
         >
           &lt;- Вернуться назад
         </button>
       </div>
 
-      {/* Console Box Header */}
-      <div>
+      <div className="space-y-1">
         <AsciiBoxTop title="НАСТРОЙКА ПОДКЛЮЧЕНИЯ К НЕЙРОСЕТИ" tone="cyan" variant="double" />
-        <div className="px-2 py-1 text-slate-300">
-          | Выберите источник нейросети и скорость ответа.
+        <div className="text-slate-300">
+          Выберите источник нейросети, ключ Groq и скорость ответа.
         </div>
         <AsciiBoxBottom tone="cyan" variant="double" />
       </div>
 
-      {/* Provider Selector */}
-      <div>
+      <div className="space-y-1">
         <AsciiBoxTop title="Способ подключения" tone="cyan" variant="single" />
         {providerRows.map((row, idx) => {
           const active = draft.provider === row.id;
           return (
-            <div key={row.id} className="flex items-stretch bg-black">
-              <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
-              <button
-                type="button"
-                onClick={() => updateProvider(row.id)}
-                className={`flex-1 min-w-0 text-left ${isCompactWidth ? 'px-1.5' : 'px-2'} py-1 flex items-center justify-between gap-2 cursor-pointer ${
-                  active
-                    ? 'bg-cyan-400 text-black font-bold'
-                    : 'bg-black text-slate-200 hover:bg-[#0c141d]'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0 flex-1">
-                  {!isCompactWidth && (
-                    <span className="hidden sm:inline-block shrink-0 w-[2ch]">{active ? '>>' : '  '}</span>
-                  )}
-                  <span className="shrink-0">{active ? '(o)' : '( )'}</span>
-                  <span className="tabular-nums shrink-0">{idx + 1}.</span>
-                  <AdaptiveMenuLabel fullText={row.title} shortText={row.shortTitle} />
+            <button
+              key={row.id}
+              type="button"
+              data-nav-autofocus={idx === 0 ? 'true' : undefined}
+              onClick={() => updateProvider(row.id)}
+              className={`w-full text-left ${isCompactWidth ? 'px-1.5' : 'px-2'} py-1 flex items-center justify-between gap-2 cursor-pointer ${
+                active
+                  ? 'bg-cyan-400 text-black font-bold'
+                  : 'bg-black text-slate-200 hover:bg-[#0c141d]'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0 flex-1">
+                {!isCompactWidth && (
+                  <span className="hidden sm:inline-block shrink-0 w-[2ch]">{active ? '>>' : '  '}</span>
+                )}
+                <span className="shrink-0">{active ? '(o)' : '( )'}</span>
+                <span className="tabular-nums shrink-0">{idx + 1}.</span>
+                <AdaptiveMenuLabel fullText={row.title} shortText={row.shortTitle} />
+              </span>
+              <span className="flex items-center gap-2 shrink-0">
+                <span className={`text-[11px] hidden sm:inline whitespace-nowrap ${active ? 'opacity-85' : 'text-slate-500'}`}>
+                  [{row.detail}]
                 </span>
-                <span className="flex items-center gap-2 shrink-0">
-                  <span className={`text-[11px] hidden sm:inline whitespace-nowrap ${active ? 'text-black/80' : 'text-slate-500'}`}>
-                    [{row.detail}]
-                  </span>
-                  {!isCompactWidth && (
-                    <span className="hidden sm:inline-block w-[2ch] text-right">{active ? '<<' : '  '}</span>
-                  )}
-                </span>
-              </button>
-              <span className="text-cyan-400 select-none shrink-0 flex items-center">|</span>
-            </div>
+                {!isCompactWidth && (
+                  <span className="hidden sm:inline-block w-[2ch] text-right">{active ? '<<' : '  '}</span>
+                )}
+              </span>
+            </button>
           );
         })}
         <AsciiBoxBottom tone="cyan" variant="single" />
       </div>
 
-      {/* Provider Settings */}
       {draft.provider === 'groq' && (
-        <div>
+        <div className="space-y-3">
           <AsciiBoxTop title="Параметры Groq Cloud" tone="purple" variant="single" />
-          <div className="bg-black px-2 py-2 space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Быстрый выбор модели:</span>
-                <select
-                  value={GROQ_PRESET_MODELS.includes(draft.groqModel) ? draft.groqModel : '__custom'}
-                  onChange={(e) => {
-                    if (e.target.value !== '__custom') {
-                      setDraft((p) => ({ ...p, groqModel: e.target.value }));
-                    }
-                  }}
-                  className="w-full bg-[#070b10] px-2 py-1 text-slate-200 focus:outline-none"
-                >
-                  {GROQ_PRESET_MODELS.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                  <option value="__custom">Другая модель (ввести вручную)</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Имя модели:</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-purple-400 select-none">&gt;</span>
-                  <input
-                    type="text"
-                    value={draft.groqModel}
-                    onChange={(e) => setDraft((p) => ({ ...p, groqModel: e.target.value }))}
-                    placeholder="llama-3.3-70b-versatile"
-                    className="w-full bg-[#070b10] px-2 py-1 text-slate-200 focus:outline-none"
-                  />
-                </div>
-              </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="text-slate-400">Быстрый выбор модели:</div>
+              <AsciiSelect
+                value={GROQ_PRESET_MODELS.includes(draft.groqModel) ? draft.groqModel : '__custom'}
+                options={groqModelOptions}
+                onChange={(val) => {
+                  if (val !== '__custom') {
+                    setDraft((p) => ({ ...p, groqModel: val }));
+                  }
+                }}
+              />
             </div>
-            {!groqProvider?.configured && (
-              <p className="text-amber-300 text-xs">
-                [!] Переменная GROQ_API_KEY не задана на сервере. Экспортируйте её в Linux: export GROQ_API_KEY=...
-              </p>
-            )}
+            <div className="space-y-1">
+              <div className="text-slate-400">Имя модели:</div>
+              <AsciiInput
+                value={draft.groqModel}
+                onChange={(val) => setDraft((p) => ({ ...p, groqModel: val }))}
+                placeholder="llama-3.3-70b-versatile"
+                tone="purple"
+                prefix=">"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-slate-400">Ключ Groq API:</span>
+              <span className={groqProvider?.configured ? 'text-emerald-400 text-xs' : 'text-amber-300 text-xs'}>
+                {groqProvider?.configured
+                  ? `[OK] задан в настройках (${groqProvider.maskedKey || '****'})`
+                  : '[!] ключ не задан'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <AsciiInput
+                type={showGroqKey ? 'text' : 'password'}
+                value={groqApiKey}
+                onChange={(val) => {
+                  setGroqApiKey(val);
+                  if (saveMessage) setSaveMessage(null);
+                }}
+                placeholder={
+                  groqProvider?.configured
+                    ? 'Введите новый ключ для замены (gsk_...)'
+                    : 'Введите ключ Groq API (gsk_...)'
+                }
+                tone="purple"
+                prefix=">"
+                widthClass="flex-1 min-w-[220px]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowGroqKey((v) => !v)}
+                className="text-slate-400 hover:bg-slate-200 hover:text-black px-2 py-1 text-xs cursor-pointer whitespace-nowrap"
+              >
+                {showGroqKey ? '[ Скрыть ]' : '[ Показать ]'}
+              </button>
+              {groqProvider?.configured && (
+                <button
+                  type="button"
+                  disabled={clearingKey}
+                  onClick={() => void handleClearGroqKey()}
+                  className="text-rose-400 hover:bg-rose-400 hover:text-black px-2 py-1 text-xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {clearingKey ? '[ Удаление... ]' : '[ Очистить ключ ]'}
+                </button>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-400">
+              Ключ задаётся здесь в настройках нейросети, хранится только в памяти сервера для ваших запросов и не попадает в облачную базу курсов.
+            </p>
           </div>
           <AsciiBoxBottom tone="purple" variant="single" />
         </div>
       )}
 
       {draft.provider === 'custom' && (
-        <div>
+        <div className="space-y-3">
           <AsciiBoxTop title="Параметры своего удалённого сервера" tone="cyan" variant="single" />
-          <div className="bg-black px-2 py-2 space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| URL сервера (Base URL):</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-cyan-400 select-none">&gt;</span>
-                  <input
-                    type="url"
-                    value={draft.customBaseUrl}
-                    onChange={(e) => setDraft((p) => ({ ...p, customBaseUrl: e.target.value }))}
-                    placeholder="https://my-server.example.com/v1"
-                    className="w-full bg-[#070b10] px-2 py-1 text-slate-200 focus:outline-none"
-                  />
-                </div>
-              </label>
-              <label className="space-y-1">
-                <span className="text-slate-400 block">| Имя модели:</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-cyan-400 select-none">&gt;</span>
-                  <input
-                    type="text"
-                    value={draft.customModel}
-                    onChange={(e) => setDraft((p) => ({ ...p, customModel: e.target.value }))}
-                    placeholder="qwen2.5-coder:7b"
-                    className="w-full bg-[#070b10] px-2 py-1 text-slate-200 focus:outline-none"
-                  />
-                </div>
-              </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="text-slate-400">URL сервера (Base URL):</div>
+              <AsciiInput
+                type="url"
+                value={draft.customBaseUrl}
+                onChange={(val) => setDraft((p) => ({ ...p, customBaseUrl: val }))}
+                placeholder="https://my-server.example.com/v1"
+                tone="cyan"
+                prefix=">"
+              />
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-slate-400">| Протокол API:</span>
-              {(['openai', 'ollama'] as CustomDialect[]).map((dialect) => {
-                const active = draft.customDialect === dialect;
-                return (
-                  <button
-                    key={dialect}
-                    type="button"
-                    onClick={() => setDraft((p) => ({ ...p, customDialect: dialect }))}
-                    className={`px-1.5 py-0.5 font-bold cursor-pointer ${
-                      active
-                        ? 'bg-cyan-400 text-black'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {active ? '(o) ' : '( ) '}
-                    {dialect === 'openai' ? 'OpenAI (/v1/chat/completions)' : 'Ollama (/api/chat)'}
-                  </button>
-                );
-              })}
+            <div className="space-y-1">
+              <div className="text-slate-400">Имя модели:</div>
+              <AsciiInput
+                value={draft.customModel}
+                onChange={(val) => setDraft((p) => ({ ...p, customModel: val }))}
+                placeholder="qwen2.5-coder:7b"
+                tone="cyan"
+                prefix=">"
+              />
             </div>
-            <p className="text-xs text-slate-500">
-              | Для серверов с авторизацией задайте переменную окружения CUSTOM_LLM_API_KEY на сервере.
-            </p>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-400">Протокол API:</span>
+            {(['openai', 'ollama'] as CustomDialect[]).map((dialect) => {
+              const active = draft.customDialect === dialect;
+              return (
+                <button
+                  key={dialect}
+                  type="button"
+                  onClick={() => setDraft((p) => ({ ...p, customDialect: dialect }))}
+                  className={`px-1.5 py-0.5 font-bold cursor-pointer ${
+                    active
+                      ? 'bg-cyan-400 text-black'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {active ? '(o) ' : '( ) '}
+                  {dialect === 'openai' ? 'OpenAI (/v1/chat/completions)' : 'Ollama (/api/chat)'}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-slate-400">
+            Для серверов с авторизацией задайте переменную окружения CUSTOM_LLM_API_KEY на сервере.
+          </p>
           <AsciiBoxBottom tone="cyan" variant="single" />
         </div>
       )}
 
-      {/* Response Speed */}
-      <div>
+      <div className="space-y-1.5">
         <AsciiBoxTop title="Скорость отклика" tone="slate" variant="single" />
-        <div className="bg-black px-2 py-1.5 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           {([
             { id: 'fast', label: 'Быстрый (2-5 сек)' },
             { id: 'deep', label: 'Глубокий анализ' },
@@ -308,13 +371,12 @@ export function ConnectionMenu({
         <AsciiBoxBottom tone="slate" variant="single" />
       </div>
 
-      {/* Actions */}
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
           disabled={saving}
           onClick={handleSave}
-          className="bg-emerald-400 text-black font-bold px-2 py-1 hover:bg-emerald-300 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          className="bg-emerald-400 text-black font-bold px-2.5 py-1 hover:bg-emerald-300 disabled:opacity-50 cursor-pointer whitespace-nowrap"
         >
           {saving ? '[ Сохранение... ]' : '[ Сохранить и применить ]'}
         </button>
@@ -322,7 +384,7 @@ export function ConnectionMenu({
           type="button"
           disabled={testing}
           onClick={handleTest}
-          className="text-cyan-300 font-bold px-2 py-1 hover:bg-cyan-400 hover:text-black disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          className="text-cyan-300 font-bold px-2.5 py-1 hover:bg-cyan-400 hover:text-black disabled:opacity-50 cursor-pointer whitespace-nowrap"
         >
           {testing ? '[ Проверка связи... ]' : '[ Проверить подключение ]'}
         </button>

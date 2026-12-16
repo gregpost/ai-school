@@ -67,8 +67,8 @@ export function ConsoleStream({
           return (
             <div key={entry.id} className="space-y-1.5">
               <AsciiBoxTop tone="cyan" variant="double" />
-              <div className="px-2 py-0.5 text-slate-100 font-bold">
-                | ИНТЕРАКТИВНЫЙ LINUX SHELL (F1 -- меню, help -- команды)
+              <div className="py-0.5 text-slate-100 font-bold">
+                ИНТЕРАКТИВНЫЙ LINUX SHELL (F1 -- меню, help -- команды)
               </div>
               <AsciiBoxBottom tone="cyan" variant="double" />
               <p className="text-slate-300 pt-1">
@@ -149,17 +149,17 @@ export function ConsoleStream({
           return (
             <div key={entry.id} className="space-y-1">
               <AsciiBoxTop title="Справочник команд" tone="cyan" variant="single" />
-              <div className="px-2 py-1.5 space-y-1 text-xs">
-                <div><span className="text-emerald-400">| learn &lt;тема&gt;</span>        -- урок из базы или генерация ИИ</div>
-                <div><span className="text-emerald-400">| learn! &lt;тема&gt;</span>       -- принудительно новый урок от ИИ</div>
-                <div><span className="text-purple-400">| task &lt;тема&gt;</span>         -- задача "дописать код"</div>
-                <div><span className="text-purple-400">| task output &lt;тема&gt;</span>  -- задача "угадать вывод программы"</div>
-                <div><span className="text-amber-300">| suggest</span>             -- предложить темы для изучения</div>
-                <div><span className="text-cyan-300">| tree / F6</span>           -- дерево уроков и задач со статусами</div>
-                <div><span className="text-cyan-300">| menu / Ctrl+M / F2</span>  -- меню выбора нейросети</div>
-                <div><span className="text-cyan-300">| ls</span>                  -- список уроков и задач в базе</div>
-                <div><span className="text-cyan-300">| export</span>              -- скачать консольную версию для Linux</div>
-                <div><span className="text-slate-400">| clear</span>               -- очистить экран терминала</div>
+              <div className="py-1 space-y-1 text-xs">
+                <div><span className="text-emerald-400">learn &lt;тема&gt;</span>        -- урок из базы или генерация ИИ</div>
+                <div><span className="text-emerald-400">learn! &lt;тема&gt;</span>       -- принудительно новый урок от ИИ</div>
+                <div><span className="text-purple-400">task &lt;тема&gt;</span>         -- задача "дописать код"</div>
+                <div><span className="text-purple-400">task output &lt;тема&gt;</span>  -- задача "угадать вывод программы"</div>
+                <div><span className="text-amber-300">suggest</span>             -- предложить темы для изучения</div>
+                <div><span className="text-cyan-300">tree / F6</span>           -- дерево уроков и задач со статусами</div>
+                <div><span className="text-cyan-300">menu / Ctrl+M / F2</span>  -- меню выбора нейросети</div>
+                <div><span className="text-cyan-300">ls</span>                  -- список уроков и задач в базе</div>
+                <div><span className="text-cyan-300">export</span>              -- скачать консольную версию для Linux</div>
+                <div><span className="text-slate-400">clear</span>               -- очистить экран терминала</div>
               </div>
               <AsciiBoxBottom tone="cyan" variant="single" />
             </div>

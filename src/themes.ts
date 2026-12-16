@@ -9,9 +9,25 @@ export interface ThemePresetDefinition {
 
 export const THEME_PRESETS: ThemePresetDefinition[] = [
   {
+    id: 'minimal-light',
+    label: 'Минимализм Белый (Стандарт)',
+    description: 'Чистый белый фон с высокой контрастностью без лишнего визуального шума',
+    colors: {
+      background: '#ffffff',
+      surface: '#f4f6f8',
+      textPrimary: '#111827',
+      textMuted: '#64748b',
+      accent: '#0369a1',
+      success: '#047857',
+      warning: '#b45309',
+      secondary: '#6d28d9',
+      danger: '#be123c',
+    },
+  },
+  {
     id: 'tty-classic',
-    label: 'Linux TTY (Стандарт)',
-    description: 'Классическая контрастная палитра терминала: глубокий чёрный и циан',
+    label: 'Linux TTY (Тёмный)',
+    description: 'Классическая тёмная палитра терминала: глубокий чёрный и циан',
     colors: {
       background: '#000000',
       surface: '#070b10',
@@ -96,11 +112,20 @@ export function isValidHexColor(val: unknown): val is string {
   return typeof val === 'string' && HEX_COLOR_RE.test(val.trim());
 }
 
+export function getContrastInk(hexColor: string): '#000000' | '#ffffff' {
+  if (!isValidHexColor(hexColor)) return '#ffffff';
+  const r = parseInt(hexColor.slice(1, 3), 16);
+  const g = parseInt(hexColor.slice(3, 5), 16);
+  const b = parseInt(hexColor.slice(5, 7), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.56 ? '#000000' : '#ffffff';
+}
+
 export function createDefaultTheme(accountId: string): UserThemeSettings {
   const base = THEME_PRESETS[0].colors;
   return {
     accountId,
-    presetId: 'tty-classic',
+    presetId: 'minimal-light',
     ...base,
   };
 }
@@ -115,6 +140,7 @@ export function normalizeThemeSettings(
   }
   const obj = raw as Partial<UserThemeSettings>;
   const presetId: ThemePresetId =
+    obj.presetId === 'minimal-light' ||
     obj.presetId === 'tty-classic' ||
     obj.presetId === 'matrix-green' ||
     obj.presetId === 'amber-crt' ||
@@ -152,4 +178,17 @@ export function applyThemeToDocument(theme: UserThemeSettings): void {
   root.style.setProperty('--ns-warning', theme.warning);
   root.style.setProperty('--ns-secondary', theme.secondary);
   root.style.setProperty('--ns-danger', theme.danger);
+
+  root.style.setProperty('--ns-on-bg', getContrastInk(theme.background));
+  root.style.setProperty('--ns-on-text', getContrastInk(theme.textPrimary));
+  root.style.setProperty('--ns-on-accent', getContrastInk(theme.accent));
+  root.style.setProperty('--ns-on-success', getContrastInk(theme.success));
+  root.style.setProperty('--ns-on-warning', getContrastInk(theme.warning));
+  root.style.setProperty('--ns-on-secondary', getContrastInk(theme.secondary));
+  root.style.setProperty('--ns-on-danger', getContrastInk(theme.danger));
+
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', theme.background);
+  }
 }
